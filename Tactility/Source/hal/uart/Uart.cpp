@@ -3,7 +3,7 @@
 #include <Tactility/Log.h>
 #include <Tactility/Mutex.h>
 
-#include <algorithm>
+#include <ranges>
 #include <cstring>
 #include <Tactility/Tactility.h>
 
@@ -32,10 +32,10 @@ static uint32_t lastUartId = uartIdNotInUse;
 bool init(const std::vector<Configuration>& configurations) {
     TT_LOG_I(TAG, "Init");
     for (const auto& configuration: configurations) {
-        UartEntry entry;
-        entry.usageId = uartIdNotInUse;
-        entry.configuration = configuration;
-        uartEntries.push_back(entry);
+        uartEntries.push_back({
+            .usageId = uartIdNotInUse,
+            .configuration = configuration
+        });
     }
 
     return true;
@@ -131,26 +131,16 @@ std::unique_ptr<Uart> open(uart_port_t port) {
 std::unique_ptr<Uart> open(std::string name) {
     TT_LOG_I(TAG, "Open %s", name.c_str());
 
-    auto it = std::find_if(uartEntries.begin(), uartEntries.end(), [&name](const auto& entry) {
+    auto result = std::views::filter(uartEntries, [&name](auto& entry) {
         return entry.configuration.name == name;
     });
 
-    if (it == uartEntries.end()) {
+    if (result.empty()) {
         TT_LOG_E(TAG, "UART not found: %s", name.c_str());
         return nullptr;
     }
 
-    auto& entry = *it;
-    if (entry.usageId != uartIdNotInUse) {
-        TT_LOG_E(TAG, "UART in use: %s", name.c_str());
-        return nullptr;
-    }
-
-    auto uart = create(entry.configuration);
-    assert(uart != nullptr);
-    entry.usageId = uart->getId();
-    TT_LOG_I(TAG, "Opened %lu", entry.usageId);
-    return uart;
+    return open(*result.begin());
 }
 
 void close(uint32_t uartId) {

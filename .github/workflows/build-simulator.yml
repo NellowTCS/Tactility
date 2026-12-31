@@ -1,3 +1,4 @@
+# Disabled because of issue: https://github.com/libsdl-org/setup-sdl/issues/23
 name: Build Simulator
 on:
   push:
@@ -25,14 +26,5 @@ jobs:
         with:
           os_name: macos
           platform_name: aarch64
-          publish: true
-  Web:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: "Build"
-        uses: ./.github/actions/build-simulator
-        with:
-          os_name: wasm
-          platform_name: web
-          publish: true
+          # macOS simulator currently fails due to main thread requirement for rendering
+          publish: false

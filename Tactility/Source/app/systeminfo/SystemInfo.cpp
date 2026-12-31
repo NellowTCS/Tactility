@@ -276,14 +276,7 @@ class SystemInfoApp final : public App {
 #endif
 
 #if configUSE_TRACE_FACILITY
-
-#if defined(__EMSCRIPTEN__)
-    auto* task_label = lv_label_create(tasks_tab);
-    lv_label_set_text(task_label, "Task inspection not available on WASM build");
-#else
-    addRtosTasks(tasks_tab);
-#endif
-
+        addRtosTasks(tasks_tab);
 #endif
 
         addDevices(devices_tab);
