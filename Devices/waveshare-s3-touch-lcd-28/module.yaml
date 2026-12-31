@@ -1,0 +1,10 @@
+dependencies:
+  - Platforms/platform-esp32
+  - Drivers/st7789-module
+  - Drivers/cst328-module
+  - Drivers/pcf85063-module
+  - Drivers/qmi8658-module
+  - Drivers/dummy-i2s-amp-module
+  - Drivers/audio-stream-module
+dts: waveshare,s3-touch-lcd-28.dts
+dts-only: true
