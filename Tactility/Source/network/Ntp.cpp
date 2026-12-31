@@ -1,51 +1,40 @@
 #include <Tactility/network/NtpPrivate.h>
-#include <Tactility/Preferences.h>
+
+#include <tactility/kernel_worker.h>
+#include <tactility/log.h>
+#include <tactility/system_time.h>
 
 #ifdef ESP_PLATFORM
-#include <Tactility/kernel/SystemEvents.h>
-#include <Tactility/TactilityCore.h>
 #include <esp_netif_sntp.h>
 #include <esp_sntp.h>
+#include <sys/time.h>
 #endif
 
 namespace tt::network::ntp {
 
-constexpr auto* TAG = "NTP";
-static bool processedSyncEvent = false;
-
 #ifdef ESP_PLATFORM
 
-void storeTimeInNvs() {
-    time_t now;
-    time(&now);
+constexpr auto* TAG = "NTP";
 
-    auto preferences = std::make_unique<Preferences>("time");
-    preferences->putInt64("syncTime", now);
-    TT_LOG_I(TAG, "Stored time %llu", now);
-}
-
-void setTimeFromNvs() {
-    auto preferences = std::make_unique<Preferences>("time");
-    time_t synced_time;
-    if (preferences->optInt64("syncTime", synced_time)) {
-        TT_LOG_I(TAG, "Restoring last known time to %llu", synced_time);
-        timeval get_nvs_time;
-        get_nvs_time.tv_sec = synced_time;
-        settimeofday(&get_nvs_time, nullptr);
+static void publishTime(void* /*context*/) {
+    // SNTP has set the clock already
+    timeval now {};
+    gettimeofday(&now, nullptr);
+    const error_t error = system_time_set(static_cast<int64_t>(now.tv_sec) * 1000 + now.tv_usec / 1000);
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to set the system time: %s", error_to_string(error));
     }
 }
 
+// Runs on the task of the network stack, on every sync. Listeners for the new time can use slow devices such as an RTC.
 static void onTimeSynced(timeval* tv) {
-    TT_LOG_I(TAG, "Time synced (%llu)", tv->tv_sec);
-    processedSyncEvent = true;
-    esp_netif_sntp_deinit();
-    storeTimeInNvs();
-    kernel::publishSystemEvent(kernel::SystemEvent::Time);
+    LOG_I(TAG, "Time synced (%ld)", (long)tv->tv_sec);
+    if (kernel_worker_queue(publishTime, nullptr) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to queue the time change");
+    }
 }
 
 void init() {
-    setTimeFromNvs();
-
     esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG("time.cloudflare.com");
     config.sync_cb = onTimeSynced;
     esp_netif_sntp_init(&config);
@@ -53,14 +42,8 @@ void init() {
 
 #else
 
-void init() {
-    processedSyncEvent = true;
-}
+void init() {}
 
 #endif
-
-bool isSynced() {
-    return processedSyncEvent;
-}
 
 }

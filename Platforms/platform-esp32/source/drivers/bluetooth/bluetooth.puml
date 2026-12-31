@@ -1,0 +1,69 @@
+@startuml Bluetooth Thread Model
+
+box "nimble_host task\n(NimBLE internal)" #LightBlue
+    participant "gap_event_handler\n(esp32_ble.cpp)" as GAP
+    participant "ble_gatt\ncallbacks" as GATT
+    participant "central GAP/GATT callbacks\n(esp32_ble_central.cpp)" as HID
+end box
+
+box "Any thread that calls the driver API\n(apps, bluetooth service)" #LightCyan
+    participant "bluetooth_set_radio_enabled\nscan / connect / pair\n(radio_mutex, gap_mutex)" as Api
+end box
+
+box "Event channels\n(kernel, no task)" #Lavender
+    participant "ble_publish_event()\nqueue per subscription\n+ TaskEventGroup bit" as Queue
+end box
+
+box "bluetooth service thread\n(bluetooth-module)" #LightGreen
+    participant "on_bluetooth_event()\nauto scan, auto connect,\npaired device file I/O" as Service
+end box
+
+box "App tasks" #LightYellow
+    participant "BtManage\nBtPeerSettings" as Apps
+end box
+
+box "ble_central worker\n(kernel Dispatcher)" #Wheat
+    participant "GATT discovery,\nadd/remove ble_peerN\n(driver start/stop)" as Worker
+end box
+
+box "Driver tasks" #Wheat
+    participant "ble_peer_read/write/\nset_notify (blocking)" as Drivers
+end box
+
+box "esp_timer task" #LightGray
+    participant "adv_restart_callback\nmidi keepalive\ndispatch_disable_timer_cb" as Timers
+end box
+
+box "LVGL task" #MistyRose
+    participant "keyboardDeviceReadKey\nmouseDeviceReadDelta" as LVGL
+end box
+
+GAP -> Queue : ble_publish_event(BtEvent)
+HID -> Queue : ble_publish_event(ProfileStateChanged,\nScanFinished)
+Api -> Queue : ble_publish_event(RadioStateChanged)
+Queue -> Service : task_event_group_signal()\nevent_poll()
+Queue -> Apps : task_event_group_signal()\nevent_poll()
+Service -> Service : bluetooth_paired_device_save/load/remove
+GATT -> GAP : GATT access within\nnimble_host task
+HID -> Worker : dispatcher_dispatch()\n(peer device setup/release)
+Worker -> HID : GATT procedures,\nwaits for their callbacks
+Drivers -> HID : GATT procedures,\nwaits for their callbacks
+HID -> HID : ble_peer_notify() calls on_notify()\nof the driver on this task
+Timers -> GAP : adv_restart_callback\n(calls ble_start_advertising)
+GAP -> Timers : giveup_event_cb starts disable_timer\n(after 3 failed controller resets)
+LVGL -> Drivers : indev read callbacks\n(keyboard and mouse of the HID bus)
+
+note over GAP, HID
+  No file I/O or blocking waits on the NimBLE host task.
+  Handlers only publish events and return.
+  A driver's on_notify() must not call blocking peer
+  operations: only writes with a timeout of 0.
+end note
+
+note over Queue, Apps
+  Events are copied into the queue of each subscription. Scan results have
+  their own channel, so they can't push out other events. Subscribers drain
+  their queues on their own thread after the group bit wakes them.
+end note
+
+@enduml

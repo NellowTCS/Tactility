@@ -1,0 +1,18 @@
+/dts-v1/;
+
+/include/ "dts/esp32p4.dtsi"
+
+#include <tactility/bindings/root.h>
+#include <tactility/bindings/esp32_flash_fatfs.h>
+
+/ {
+	compatible = "root";
+	model = "Generic ESP32 P4";
+
+	flash_fatfs0 {
+		compatible = "espressif,esp32-flash-fatfs";
+		partition-label = "data";
+		mount-path = "/data";
+	};
+
+};

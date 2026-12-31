@@ -1,0 +1,28 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: fr-FR\n"
+
+msgid "Another operation is pending. Try again when it's done."
+msgstr "Une autre opération est en cours. Réessayez quand elle sera terminée."
+
+msgid "Busy"
+msgstr "Occupé"
+
+msgid "Failed to install app"
+msgstr "Échec de l'installation de l'application"
+
+msgid "Failed to uninstall app"
+msgstr "Échec de la désinstallation de l'application"
+
+msgid "Failed to update app"
+msgstr "Échec de la mise à jour de l'application"
+
+msgid "This app has no description yet."
+msgstr "Cette application n'a pas encore de description."
+
+msgid "Update available!"
+msgstr "Mise à jour disponible !"
+
+msgid "Version {}"
+msgstr "Version {}"

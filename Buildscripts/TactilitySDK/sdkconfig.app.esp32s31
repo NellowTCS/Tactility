@@ -1,0 +1,17 @@
+# The FreeRTOS and FatFS settings are added by release-sdk-esp32.py
+
+# App-specific
+CONFIG_PARTITION_TABLE_SINGLE_APP=y
+CONFIG_ESP_SYSTEM_MEMPROT_FEATURE_LOCK=n
+
+# Platform
+CONFIG_IDF_TARGET="esp32s31"
+
+# RISC-V app crashes: PanicHandler.cpp walks s0 as a frame pointer.
+CONFIG_FREERTOS_TASK_FUNCTION_WRAPPER=y
+
+# Force newlib for IDF 6.x and higher
+CONFIG_LIBC_NEWLIB=y
+
+# VFS (must match with OS): exposes termios.h and tcgetattr()/tcsetattr()
+CONFIG_VFS_SUPPORT_TERMIOS=y

@@ -1,0 +1,121 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: fr-FR\n"
+
+msgid "Cancel"
+msgstr "Annuler"
+
+msgid "Software"
+msgstr "Logiciel"
+
+msgid "App Hub Repositories"
+msgstr "Dépôts App Hub"
+
+msgid "{} repository"
+msgstr "{} dépôt"
+
+msgid "{} repositories"
+msgstr "{} dépôts"
+
+msgid "{} from {}"
+msgstr "{} du {}"
+
+msgid "Couldn't check for updates."
+msgstr "Impossible de rechercher des mises à jour."
+
+msgid "Installing: {}%"
+msgstr "Installation : {} %"
+
+msgid "The update couldn't be installed."
+msgstr "La mise à jour n'a pas pu être installée."
+
+msgid "Restart to use update"
+msgstr "Redémarrez pour utiliser la mise à jour"
+
+msgid "Install"
+msgstr "Installer"
+
+msgid "Update channel"
+msgstr "Canal de mise à jour"
+
+msgid "Stable"
+msgstr "Stable"
+
+msgid "Beta"
+msgstr "Bêta"
+
+msgid "Download and install version {}? Keep the device powered on until the update is installed."
+msgstr "Télécharger et installer la version {} ? Laissez l'appareil allumé jusqu'à ce que la mise à jour soit installée."
+
+msgid "Install update"
+msgstr "Installer la mise à jour"
+
+msgid "Update installed"
+msgstr "Mise à jour installée"
+
+msgid "Restart now to use the new version?"
+msgstr "Redémarrer maintenant pour utiliser la nouvelle version ?"
+
+msgid "Later"
+msgstr "Plus tard"
+
+msgid "Restart"
+msgstr "Redémarrer"
+
+msgid "Develop"
+msgstr "Développement"
+
+msgid "Snapshot"
+msgstr "Snapshot"
+
+msgid "Up to date"
+msgstr "À jour"
+
+msgid "Update available"
+msgstr "Mise à jour disponible"
+
+msgid "Check"
+msgstr "Vérifier"
+
+msgid "Update"
+msgstr "Mettre à jour"
+
+msgid "Checking..."
+msgstr "Vérification..."
+
+msgid "Updating..."
+msgstr "Mise à jour..."
+
+msgid "Version {}, built on {}"
+msgstr "Version {}, compilée le {}"
+
+msgid "Force update"
+msgstr "Forcer la mise à jour"
+
+msgid "Download and install the latest build of the {} channel, also when it isn't newer? Keep the device powered on until the update is installed."
+msgstr "Télécharger et installer la dernière compilation du canal {}, même si elle n'est pas plus récente ? Laissez l'appareil allumé jusqu'à ce que la mise à jour soit installée."
+
+msgid "Preparing update..."
+msgstr "Préparation de la mise à jour..."
+
+msgid "This update needs a full install with the web flasher."
+msgstr "Cette mise à jour nécessite une installation complète avec le flasheur web."
+
+msgid "Incompatible update"
+msgstr "Mise à jour incompatible"
+
+msgid "Install this update from install.tactilityproject.org"
+msgstr "Installez cette mise à jour depuis install.tactilityproject.org"
+
+msgid "Not available yet"
+msgstr "Pas encore disponible"
+
+msgid "This channel has no builds for this device yet. Use Develop until then."
+msgstr "Ce canal n'a pas encore de build pour cet appareil. Utilisez Développement en attendant."
+
+msgid "Restart failed"
+msgstr "Échec du redémarrage"
+
+msgid "The device couldn't restart. Try again?"
+msgstr "L'appareil n'a pas pu redémarrer. Réessayer ?"

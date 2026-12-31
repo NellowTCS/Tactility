@@ -1,0 +1,370 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: nl-NL\n"
+
+msgid "Amber"
+msgstr "Amber"
+
+msgid "Approximate"
+msgstr "Bij benadering"
+
+msgid "Auto-connect"
+msgstr "Automatisch verbinden"
+
+msgid "Black"
+msgstr "Zwart"
+
+msgid "Brightness"
+msgstr "Helderheid"
+
+msgid "Can't access {}"
+msgstr "Geen toegang tot {}"
+
+msgid "Cancel"
+msgstr "Annuleren"
+
+msgid "Close"
+msgstr "Sluiten"
+
+msgid "Confirmation"
+msgstr "Bevestiging"
+
+msgid "Connect"
+msgstr "Verbinden"
+
+msgid "Custom"
+msgstr "Aangepast"
+
+msgid "Cyan"
+msgstr "Cyaan"
+
+msgid "Dark grey"
+msgstr "Donkergrijs"
+
+msgid "Disabled"
+msgstr "Uitgeschakeld"
+
+msgid "Disconnect"
+msgstr "Verbinding verbreken"
+
+msgid "Enabled"
+msgstr "Ingeschakeld"
+
+msgid "Enter to confirm"
+msgstr "Enter om te bevestigen"
+
+msgid "Error"
+msgstr "Fout"
+
+msgid "Failed to start USB mass storage:"
+msgstr "USB-massaopslag starten mislukt:"
+
+msgid "File not found"
+msgstr "Bestand niet gevonden"
+
+msgid "Forget"
+msgstr "Vergeten"
+
+msgid "Green"
+msgstr "Groen"
+
+msgid "Grey"
+msgstr "Grijs"
+
+msgid "Insert SD card and reboot."
+msgstr "Plaats een SD-kaart en herstart."
+
+msgid "Language"
+msgstr "Taal"
+
+msgid "Light grey"
+msgstr "Lichtgrijs"
+
+msgid "Loading..."
+msgstr "Laden..."
+
+msgid "Mesh"
+msgstr "Mesh"
+
+msgid "Mode"
+msgstr "Modus"
+
+msgid "Navy"
+msgstr "Marineblauw"
+
+msgid "Never"
+msgstr "Nooit"
+
+msgid "No"
+msgstr "Nee"
+
+msgid "No networks found."
+msgstr "Geen netwerken gevonden."
+
+msgid "None"
+msgstr "Geen"
+
+msgid "Normal"
+msgstr "Normaal"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "Only the cause is known: {}"
+msgstr "Alleen de oorzaak is bekend: {}"
+
+msgid "Oops! We've crashed ..."
+msgstr "Oeps! We zijn gecrasht ..."
+
+msgid "Open"
+msgstr "Openen"
+
+msgid "Power off failed."
+msgstr "Uitschakelen mislukt."
+
+msgid "Precise"
+msgstr "Nauwkeurig"
+
+msgid "Press any key to continue"
+msgstr "Druk op een toets om verder te gaan"
+
+msgid "Press any key to reboot"
+msgstr "Druk op een toets om te herstarten"
+
+msgid "Press any key to return to the OS"
+msgstr "Druk op een toets om terug te gaan naar het systeem"
+
+msgid "Radios, auto-start and app modules stay off until restart."
+msgstr "Radio's, automatisch starten en app-modules blijven uit tot een herstart."
+
+msgid "Restart device"
+msgstr "Herstart het toestel"
+
+msgid "Retry"
+msgstr "Opnieuw"
+
+msgid "Safe mode"
+msgstr "Veilige modus"
+
+msgid "Select"
+msgstr "Kiezen"
+
+msgid "Select boot mode"
+msgstr "Kies de opstartmodus"
+
+msgid "Storage not found."
+msgstr "Opslag niet gevonden."
+
+msgid "Tap to select, hold to confirm"
+msgstr "Tik om te kiezen, houd vast om te bevestigen"
+
+msgid "The system crashed repeatedly"
+msgstr "Het systeem crashte herhaaldelijk"
+
+msgid "Timeout"
+msgstr "Time-out"
+
+msgid "Touch the screen to continue"
+msgstr "Raak het scherm aan om verder te gaan"
+
+msgid "Touch the screen to reboot"
+msgstr "Raak het scherm aan om te herstarten"
+
+msgid "Touch the screen to return to the OS"
+msgstr "Raak het scherm aan om terug te gaan naar het systeem"
+
+msgid "White"
+msgstr "Wit"
+
+msgid "Yes"
+msgstr "Ja"
+
+msgid "Settings"
+msgstr "Instellingen"
+
+msgid "Notifications"
+msgstr "Meldingen"
+
+msgid "Clear"
+msgstr "Wissen"
+
+msgid "No notifications"
+msgstr "Geen meldingen"
+
+msgid "now"
+msgstr "nu"
+
+msgid "{} crashed"
+msgstr "{} is gecrasht"
+
+msgid "{} new message"
+msgstr "{} nieuw bericht"
+
+msgid "{} new messages"
+msgstr "{} nieuwe berichten"
+
+msgid "Standby"
+msgstr "Stand-by"
+
+msgid "Suspend"
+msgstr "Slaapstand"
+
+msgid "Reboot"
+msgstr "Herstarten"
+
+msgid "Power off"
+msgstr "Uitschakelen"
+
+msgid "Enter filename"
+msgstr "Voer bestandsnaam in"
+
+msgid "Can't select this"
+msgstr "Dit kan niet geselecteerd worden"
+
+msgid "Failed to open the folder"
+msgstr "Kan de map niet openen"
+
+msgid "Add repository"
+msgstr "Repository toevoegen"
+
+msgid "Apps from a third party repository are not checked by the Tactility project. They can contain harmful software that steals your data or damages your device. Only add a repository that you trust."
+msgstr "Apps van een repository van een derde partij worden niet gecontroleerd door het Tactility-project. Ze kunnen schadelijke software bevatten die je gegevens steelt of je apparaat beschadigt. Voeg alleen een repository toe die je vertrouwt."
+
+msgid "Continue"
+msgstr "Doorgaan"
+
+msgid "The address must start with https://"
+msgstr "Het adres moet met https:// beginnen"
+
+msgid "The address of the repository, starting with https://"
+msgstr "Het adres van de repository, beginnend met https://"
+
+msgid "The change could not be saved."
+msgstr "De wijziging kon niet worden opgeslagen."
+
+msgid "There is no room for more repositories."
+msgstr "Er is geen ruimte voor meer repositories."
+
+msgid "Third party apps"
+msgstr "Apps van derden"
+
+msgid "The list of apps could not be updated."
+msgstr "De lijst met apps kon niet worden bijgewerkt."
+
+msgid "This repository is in the list already."
+msgstr "Deze repository staat al in de lijst."
+
+msgid "App Hub Repositories"
+msgstr "App Hub-repositories"
+
+msgid "Tactility update available"
+msgstr "Tactility-update beschikbaar"
+
+msgid "Version {} is ready to install"
+msgstr "Versie {} kan worden geïnstalleerd"
+
+msgid "Install version {} from install.tactilityproject.org"
+msgstr "Installeer versie {} via install.tactilityproject.org"
+
+msgid "Language pack"
+msgstr "Taalpakket"
+
+msgid "Download"
+msgstr "Downloaden"
+
+msgid "Downloading..."
+msgstr "Downloaden..."
+
+msgid "Preparing fonts..."
+msgstr "Lettertypen voorbereiden..."
+
+msgid "The language pack could not be downloaded."
+msgstr "Het taalpakket kon niet worden gedownload."
+
+msgid "The downloaded language pack is damaged."
+msgstr "Het gedownloade taalpakket is beschadigd."
+
+msgid "Not enough storage: {} MB is needed and {} MB is free."
+msgstr "Niet genoeg opslag: {} MB is nodig en {} MB is vrij."
+
+msgid "The fonts of the language could not be prepared."
+msgstr "De lettertypen van de taal konden niet worden voorbereid."
+
+msgid "{} needs a language pack. Download it?"
+msgstr "{} heeft een taalpakket nodig. Downloaden?"
+
+msgid "{} language pack"
+msgstr "Taalpakket {}"
+
+msgid "Connect to Wi-Fi to download the language pack."
+msgstr "Maak verbinding met wifi om het taalpakket te downloaden."
+
+msgid "Downloading the language pack: {}%"
+msgstr "Taalpakket downloaden: {}%"
+
+msgid "The language pack is updated. Tap to restart."
+msgstr "Het taalpakket is bijgewerkt. Tik om opnieuw op te starten."
+
+msgid "The language pack could not be downloaded. Tap to retry."
+msgstr "Het taalpakket kon niet worden gedownload. Tik om het opnieuw te proberen."
+
+msgid "The task could not be started. Try again."
+msgstr "De taak kon niet worden gestart. Probeer het opnieuw."
+
+msgid "The language could not be saved."
+msgstr "De taal kon niet worden opgeslagen."
+
+msgid "The Fonts app could not be opened."
+msgstr "De app Lettertypen kon niet worden geopend."
+
+msgid "The settings could not be saved."
+msgstr "De instellingen konden niet worden opgeslagen."
+
+msgid "Firmware update"
+msgstr "Firmware-update"
+
+msgid "The firmware was updated successfully."
+msgstr "De firmware is bijgewerkt."
+
+msgid "The new firmware failed to start, so the previous firmware was restored."
+msgstr "De nieuwe firmware kon niet starten, dus de vorige firmware is teruggezet."
+
+msgid "The update channel Main is now called Stable."
+msgstr "Het updatekanaal Main heet nu Stabiel."
+
+msgid "The update channel Beta is now called Develop."
+msgstr "Het updatekanaal Bèta heet nu Ontwikkeling."
+
+msgid "The update channel Develop is now called Snapshot."
+msgstr "Het updatekanaal Ontwikkeling heet nu Snapshot."
+
+msgid "Some apps don't work with this firmware. Update them in App Hub."
+msgstr "Sommige apps werken niet met deze firmware. Werk ze bij in App Hub."
+
+msgid "Pairing"
+msgstr "Koppelen"
+
+msgid "Type {} on {}"
+msgstr "Typ {} op {}"
+
+msgid "Does {} show {}?"
+msgstr "Toont {} {}?"
+
+msgid "Enter the passkey that {} shows"
+msgstr "Voer de code in die {} toont"
+
+msgid "Pairing with {} failed"
+msgstr "Koppelen met {} mislukt"
+
+msgid "Default"
+msgstr "Standaard"
+
+msgid "Palette"
+msgstr "Palet"
+
+msgid "Hue"
+msgstr "Tint"
+
+msgid "Saturation"
+msgstr "Verzadiging"

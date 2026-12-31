@@ -15,7 +15,9 @@ enum class BootMode {
     Flash
 };
 
-bool startMassStorageWithSdmmc();
+bool startMassStorageWithSdmmc(bool fromBootMode = false);
+// Reason the most recent startMassStorageWith*() call failed, or "" if it succeeded.
+const char* getLastError();
 void stop();
 Mode getMode();
 bool isSupported();
@@ -27,8 +29,8 @@ void resetUsbBootMode();
 
 BootMode getUsbBootMode();
 
-// Flash-based mass storage
-bool startMassStorageWithFlash();
+// Internal mass storage (flash partition or block device)
+bool startMassStorageWithInternalStorage(bool fromBootMode = false);
 bool canRebootIntoMassStorageFlash();
 void rebootIntoMassStorageFlash();
 

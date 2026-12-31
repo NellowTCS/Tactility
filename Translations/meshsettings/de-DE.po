@@ -1,0 +1,91 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: de-DE\n"
+
+msgid "Advanced settings"
+msgstr "Erweiterte Einstellungen"
+
+msgid "Bandwidth"
+msgstr "Bandbreite"
+
+msgid "Coding rate"
+msgstr "Coderate"
+
+msgid "Frequency (MHz)"
+msgstr "Frequenz (MHz)"
+
+msgid "Mesh network"
+msgstr "Mesh-Netzwerk"
+
+msgid "Modem preset"
+msgstr "Modem-Voreinstellung"
+
+msgid "Name"
+msgstr "Name"
+
+msgid "Path hash size"
+msgstr "Pfad-Hash-Größe"
+
+msgid "Preset"
+msgstr "Voreinstellung"
+
+msgid "Profile value"
+msgstr "Profilwert"
+
+msgid "Radio"
+msgstr "Funk"
+
+msgid "Region"
+msgstr "Region"
+
+msgid "Region scope"
+msgstr "Regionsbereich"
+
+msgid "Select a region to turn on the radio"
+msgstr "Wähle eine Region, um das Funkgerät einzuschalten"
+
+msgid "Selected preset"
+msgstr "Gewählte Voreinstellung"
+
+msgid "Settings not allowed in {}"
+msgstr "Einstellungen in {} nicht erlaubt"
+
+msgid "Spreading factor"
+msgstr "Spreizfaktor"
+
+msgid "Status"
+msgstr "Status"
+
+msgid "The name that other nodes see"
+msgstr "Der Name, den andere Knoten sehen"
+
+msgid "Transmit power"
+msgstr "Sendeleistung"
+
+msgid "e.g. 869.618, empty for the preset's value"
+msgstr "z.B. 869.618, leer für den Wert der Voreinstellung"
+
+msgid "e.g. nl, * for none, empty for the preset's value"
+msgstr "z.B. nl, * für keine, leer für den Wert der Voreinstellung"
+
+msgid "{} byte"
+msgstr "{} Byte"
+
+msgid "{} bytes"
+msgstr "{} Bytes"
+
+msgid "Legal warning"
+msgstr "Rechtlicher Hinweis"
+
+msgid "Advanced radio settings can make your radio operate outside the limits that apply in your country or region. You are responsible for following the local regulations. Wrong settings can cause interference and may have legal consequences."
+msgstr "Erweiterte Funkeinstellungen können dazu führen, dass dein Funkgerät außerhalb der Grenzen arbeitet, die in deinem Land oder deiner Region gelten. Du bist dafür verantwortlich, die örtlichen Vorschriften einzuhalten. Falsche Einstellungen können Störungen verursachen und rechtliche Folgen haben."
+
+msgid "RX boosted gain"
+msgstr "RX-Verstärkung erhöhen"
+
+msgid "Continue"
+msgstr "Weiter"
+
+msgid "Requires reboot"
+msgstr "Neustart erforderlich"

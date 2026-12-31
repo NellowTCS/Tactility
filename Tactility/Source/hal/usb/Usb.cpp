@@ -1,14 +1,19 @@
 #ifdef ESP_PLATFORM
 
+#include <soc/soc_caps.h>
+
 #include <Tactility/hal/usb/Usb.h>
-#include <Tactility/hal/sdcard/SpiSdCardDevice.h>
 #include <Tactility/hal/usb/UsbTusb.h>
 
-#include <Tactility/Log.h>
+#include <tactility/device.h>
+#include <tactility/driver.h>
+#include <tactility/drivers/esp32_sdcard.h>
+#include <tactility/log.h>
 
 namespace tt::hal::usb {
 
-constexpr auto* TAG = "usb";
+constexpr auto* TAG = "USB";
+
 constexpr auto BOOT_FLAG_SDMMC = 42;  // Existing
 constexpr auto BOOT_FLAG_FLASH = 43;  // For flash mode
 
@@ -19,30 +24,24 @@ struct BootModeData {
 static Mode currentMode = Mode::Default;
 static RTC_NOINIT_ATTR BootModeData bootModeData;
 
-sdmmc_card_t* _Nullable getCard() {
-    auto sdcards = findDevices<sdcard::SpiSdCardDevice>(Device::Type::SdCard);
+sdmmc_card_t* getCard() {
+    sdmmc_card_t* card = nullptr;
 
-    std::shared_ptr<sdcard::SpiSdCardDevice> usable_sdcard;
-    for (auto& sdcard : sdcards) {
-        auto sdcard_candidate = std::static_pointer_cast<sdcard::SpiSdCardDevice>(sdcard);
-        if (sdcard_candidate != nullptr && sdcard_candidate->isMounted() && sdcard_candidate->getCard() != nullptr) {
-            usable_sdcard = sdcard_candidate;
-            break;
-        }
+    device_for_each(&card, [](auto* device, void* context) {
+        auto* driver = device_get_driver(device);
+        if (driver == nullptr) return true;
+        if (!driver_is_compatible(driver, "espressif,esp32-sdspi") &&
+            !driver_is_compatible(driver, "espressif,esp32-sdmmc")) return true;
+        auto** out = static_cast<sdmmc_card_t**>(context);
+        *out = esp32_sdcard_get_card(device);
+        return *out == nullptr;
+    });
+
+    if (card == nullptr) {
+        LOG_W(TAG, "Couldn't find a mounted SD card");
     }
 
-    if (usable_sdcard == nullptr) {
-        TT_LOG_W(TAG, "Couldn't find a mounted SpiSdCard");
-        return nullptr;
-    }
-
-    auto* sdmmc_card = usable_sdcard->getCard();
-    if (sdmmc_card == nullptr) {
-        TT_LOG_W(TAG, "SD card has no card object available");
-        return nullptr;
-    }
-
-    return sdmmc_card;
+    return card;
 }
 
 static bool canStartNewMode() {
@@ -53,19 +52,23 @@ bool isSupported() {
     return tusbIsSupported();
 }
 
-bool startMassStorageWithSdmmc() {
+bool startMassStorageWithSdmmc(bool fromBootMode) {
     if (!canStartNewMode()) {
-        TT_LOG_E(TAG, "Can't start");
+        LOG_E(TAG, "Can't start");
         return false;
     }
 
-    if (tusbStartMassStorageWithSdmmc()) {
+    if (tusbStartMassStorageWithSdmmc(fromBootMode)) {
         currentMode = Mode::MassStorageSdmmc;
         return true;
     } else {
-        TT_LOG_E(TAG, "Failed to init mass storage");
+        LOG_E(TAG, "Failed to init mass storage");
         return false;
     }
+}
+
+const char* getLastError() {
+    return tusbGetLastError();
 }
 
 void stop() {
@@ -93,28 +96,27 @@ void rebootIntoMassStorageSdmmc() {
     }
 }
 
-// NEW: Flash mass storage functions
-bool startMassStorageWithFlash() {
+bool startMassStorageWithInternalStorage(bool fromBootMode) {
     if (!canStartNewMode()) {
-        TT_LOG_E(TAG, "Can't start flash mass storage");
+        LOG_E(TAG, "Can't start mass storage");
         return false;
     }
 
-    if (tusbStartMassStorageWithFlash()) {
+    if (tusbStartMassStorageWithInternalStorage(fromBootMode)) {
         currentMode = Mode::MassStorageFlash;
         return true;
     } else {
-        TT_LOG_E(TAG, "Failed to init flash mass storage");
+        LOG_E(TAG, "Failed to init mass storage");
         return false;
     }
 }
 
 bool canRebootIntoMassStorageFlash() {
-    return tusbCanStartMassStorageWithFlash();
+    return tusbCanStartMassStorageWithInternalStorage();
 }
 
 void rebootIntoMassStorageFlash() {
-    if (tusbCanStartMassStorageWithFlash()) {
+    if (tusbCanStartMassStorageWithInternalStorage()) {
         bootModeData.flag = BOOT_FLAG_FLASH;
         esp_restart();
     }

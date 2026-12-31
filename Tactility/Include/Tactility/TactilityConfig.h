@@ -12,8 +12,9 @@
 #define TT_FEATURE_SCREENSHOT_ENABLED true
 #endif
 
-namespace tt::config {
-
-constexpr auto SHOW_SYSTEM_PARTITION = false;
-
-}
+// The app partition of devices with 4 MB flash has no space for it
+#ifdef CONFIG_ESPTOOLPY_FLASHSIZE_4MB
+#define TT_FEATURE_AUTOMATRON_ENABLED false
+#else
+#define TT_FEATURE_AUTOMATRON_ENABLED true
+#endif

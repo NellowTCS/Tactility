@@ -11,30 +11,129 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - uses: actions/checkout@v4
-      with:
-        submodules: recursive
+    # The workflow has checked out the repository already (it must, to find this action). The firmware doesn't use the submodules
+    # below: ESP-IDF provides FreeRTOS and mbedtls, LVGL comes from the component registry (see Tactility/idf_component.yml),
+    # SDL is for the simulator, and meshtastic-protobufs and lss are only used by code generators whose output is committed.
+    # Skipping them saves about half a minute per build. A new submodule is fetched unless it's added here.
+    - name: 'Submodules'
+      shell: bash
+      run: |
+        skip=""
+        for name in Libraries/FreeRTOS-Kernel Libraries/mbedtls Libraries/SDL Libraries/lvgl Libraries/meshtastic-protobufs Modules/lvgl-module/lss; do
+          skip="$skip -c submodule.$name.update=none"
+        done
+        git $skip submodule update --init --recursive --depth 1 --jobs 8
+    # The version of the build, see Buildscripts/ci-version.py
+    - name: 'Version'
+      shell: bash
+      run: printf '%s' "${TT_RELEASE_VERSION:?}" | tee version.txt > build-version.txt && printf '%s' "${TT_RELEASE_SOURCE:?}" > build-source.txt && printf '%s' "${TT_RELEASE_CATALOG:?}" > build-catalog.txt
     - name: 'Board select'
       shell: bash
       run: python device.py ${{ inputs.board_id }}
+    # Devices that compile the same share a cache, see Buildscripts/gh-sdkconfig-fingerprint.py.
+    # A cache entry can't be updated, so a save adds a new one with the commit in its key. What stays the same between the commits of a
+    # pull request or branch is the start of the key, and restoring takes the newest entry with that start:
+    # 1. the same configuration of this pull request or branch, 2. the same configuration anywhere that can be read
+    # (a pull request can read its base branch, e.g. main), 3. the same chip.
+    # Only builds of main save, and pull requests and the other branches restore from main: a pull request can read the caches of
+    # main but not those of beta, stable or other pull requests, and the cache storage is limited (10 GB), so entries that pull
+    # requests can't use would push main's entries out.
+    # A build of main saves when its configuration has no entry of its own yet (it restored another configuration's or none), or
+    # when it had to compile many files that the restored cache didn't have. The cache is limited in size.
+    # NOTE: Update the ESP-IDF version in the keys with the version of the build step!
+    - name: 'Compiler cache key'
+      id: ccache
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        PULL_REQUEST: ${{ github.event.pull_request.number }}
+        REF_NAME: ${{ github.ref_name }}
+      run: |
+        echo "fingerprint=$(python Buildscripts/gh-sdkconfig-fingerprint.py ${{ inputs.board_id }})" >> "$GITHUB_OUTPUT"
+        if [ "$EVENT_NAME" = "pull_request" ]; then
+          echo "scope=pr$PULL_REQUEST" >> "$GITHUB_OUTPUT"
+        else
+          echo "scope=${REF_NAME//[^A-Za-z0-9._]/-}" >> "$GITHUB_OUTPUT"
+        fi
+    - name: 'Restore compiler cache'
+      id: ccache-restore
+      uses: actions/cache/restore@v4
+      with:
+        path: .ccache
+        key: ccache-idf-v6.1-${{ inputs.arch }}-${{ steps.ccache.outputs.fingerprint }}-${{ steps.ccache.outputs.scope }}-${{ github.sha }}
+        restore-keys: |
+          ccache-idf-v6.1-${{ inputs.arch }}-${{ steps.ccache.outputs.fingerprint }}-${{ steps.ccache.outputs.scope }}-
+          ccache-idf-v6.1-${{ inputs.arch }}-${{ steps.ccache.outputs.fingerprint }}-
+          ccache-idf-v6.1-${{ inputs.arch }}-
     - name: 'Build'
       uses: espressif/esp-idf-ci-action@v1
       with:
-        esp_idf_version: v5.5
+        # NOTE: Update with ESP-IDF!
+        esp_idf_version: v6.1
         target: ${{ inputs.arch }}
         path: './'
+        # Buildscripts/xtensa-ld.sh swaps in a faster Xtensa linker with byte-identical output. TT_XTENSA_LD comes from the
+        # workflow (composite actions can't read the vars context): set the repository variable TT_XTENSA_LD to 0 to build with the
+        # stock linker.
+        command: 'export TT_BUILD_CHANNEL=${{ env.TT_RELEASE_CHANNEL }} IDF_CCACHE_ENABLE=1 CCACHE_DIR="$(pwd)/.ccache" CCACHE_BASEDIR="$(pwd)" CCACHE_MAXSIZE=300M TT_XTENSA_LD=${{ env.TT_XTENSA_LD }} && bash Buildscripts/xtensa-ld.sh ${{ inputs.arch }} && ccache -z > /dev/null && idf.py build && (ccache -s || true) && (ccache --print-stats > .ccache-stats.txt || true)'
+    - name: 'Compiler cache changes'
+      id: ccache-changes
+      shell: bash
+      # Only on main. Saves when the restored entry is of another configuration or there was none, when more than 5% or more than 100
+      # of the compiled files were not in the cache or were only found by preprocessing them, or when the numbers are unknown.
+      # A preprocessed hit runs the preprocessor, which takes most of the time of a compile with a cache hit: it means that a header
+      # that many files include changed (e.g. sdkconfig.h), so a new entry is needed for direct hits again.
+      env:
+        IS_MAIN: ${{ github.ref == 'refs/heads/main' }}
+        MATCHED_KEY: ${{ steps.ccache-restore.outputs.cache-matched-key }}
+        OWN_PREFIX: ccache-idf-v6.1-${{ inputs.arch }}-${{ steps.ccache.outputs.fingerprint }}-
+      run: |
+        save=true
+        if [ "$IS_MAIN" != "true" ]; then
+          save=false
+        elif [ "${MATCHED_KEY#"$OWN_PREFIX"}" = "$MATCHED_KEY" ]; then
+          echo "The restored cache entry '$MATCHED_KEY' is not of this configuration"
+        elif [ -f .ccache-stats.txt ]; then
+          save=$(awk -F'\t' '
+            $1 == "cache_miss" || $1 == "preprocessed_cache_hit" { slow += $2 }
+            $1 == "direct_cache_hit" { fast = $2 }
+            END { print (slow * 20 > slow + fast || slow > 100) ? "true" : "false" }' .ccache-stats.txt)
+        fi
+        echo "save=$save" >> "$GITHUB_OUTPUT"
+        echo "Compiler cache is saved: $save"
+    - name: 'Save compiler cache'
+      if: steps.ccache-changes.outputs.save == 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: .ccache
+        key: ccache-idf-v6.1-${{ inputs.arch }}-${{ steps.ccache.outputs.fingerprint }}-${{ steps.ccache.outputs.scope }}-${{ github.sha }}
     - name: 'Release'
       shell: bash
       run: Buildscripts/release.sh ${{ inputs.board_id }}
+    - name: 'Merge binary'
+      shell: bash
+      run: |
+        python -m pip install esptool
+        cd release/Tactility-${{ inputs.board_id }}
+        bash ./merge.sh ${{ inputs.arch }}
+        mv Binaries/merged_binary.bin ../Tactility-${{ inputs.board_id }}.bin
     - name: 'Upload Artifact: Release'
       uses: actions/upload-artifact@v4
       with:
         name: Tactility-${{ inputs.board_id }}
         path: release/Tactility-${{ inputs.board_id }}
-        retention-days: 30
+        # A stable build waits for an approval until the apps are published (ADR 0023)
+        retention-days: ${{ github.ref == 'refs/heads/stable' && 30 || 7 }}
     - name: 'Upload Artifact: Release symbols'
       uses: actions/upload-artifact@v4
       with:
         name: Tactility-${{ inputs.board_id }}-symbols
         path: release/Tactility-${{ inputs.board_id }}-symbols
-        retention-days: 30
+        # Published with the GitHub release of a stable build, after its approval
+        retention-days: ${{ github.ref == 'refs/heads/stable' && 30 || 7 }}
+    - name: 'Upload Artifact: Merged binary'
+      uses: actions/upload-artifact@v4
+      with:
+        name: Tactility-${{ inputs.board_id }}.bin
+        path: release/Tactility-${{ inputs.board_id }}.bin
+        retention-days: ${{ github.ref == 'refs/heads/stable' && 30 || 7 }}

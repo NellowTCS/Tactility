@@ -1,0 +1,125 @@
+#ifdef ESP_PLATFORM
+
+#include <Tactility/service/rtctime/RtcConversion.h>
+#include <Tactility/service/rtctime/RtcTimeService.h>
+
+#include <Tactility/service/ServiceManifest.h>
+#include <Tactility/service/ServiceRegistration.h>
+
+#include <tactility/device.h>
+#include <tactility/drivers/rtc.h>
+#include <tactility/log.h>
+#include <tactility/event.h>
+#include <tactility/system_event.h>
+
+#include <cassert>
+#include <ctime>
+#include <sys/time.h>
+
+namespace tt::service::rtctime {
+
+constexpr auto* TAG = "RtcTime";
+
+Device* RtcTimeService::findRtcDevice() {
+    if (!rtcDevice) {
+        device_get_first_active_by_type(&RTC_TYPE, &rtcDevice);
+    }
+    return rtcDevice;
+}
+
+bool RtcTimeService::isAvailable() const {
+    return rtcDevice != nullptr;
+}
+
+static bool setSystemTimeFromRtc(Device* rtc) {
+    RtcDateTime dt = {};
+
+    error_t err = rtc_get_time(rtc, &dt);
+    if (err != ERROR_NONE) {
+        LOG_E(TAG, "Failed to read RTC datetime");
+        return false;
+    }
+
+    if (!rtc_datetime_is_valid(&dt, 2024, 2199)) {
+        LOG_W(TAG, "Ignoring invalid RTC datetime: %02d-%02d-%02d %02d:%02d:%02d", dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second);
+        return false;
+    }
+
+    timeval tv = {.tv_sec = toTimestamp(dt), .tv_usec = 0};
+    int result = settimeofday(&tv, nullptr);
+    if (result != 0) {
+        LOG_E(TAG, "settimeofday failed");
+        return false;
+    }
+
+    LOG_I(TAG, "System time set from RTC: %02d-%02d-%02d %02d:%02d:%02d UTC", dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second);
+    return true;
+}
+
+static void writeRtcFromSystemTime(Device* rtc) {
+    const RtcDateTime dt = toRtcDateTime(time(nullptr));
+    error_t err = rtc_set_time(rtc, &dt);
+    if (err != ERROR_NONE) {
+        LOG_E(TAG, "Failed to write system time to RTC");
+    } else {
+        LOG_I(TAG, "RTC updated from system time: %02d-%02d-%02d %02d:%02d:%02d UTC", dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second);
+    }
+}
+
+void RtcTimeService::onTimeChanged() {
+    Device* rtc = findRtcDevice();
+    if (rtc) {
+        writeRtcFromSystemTime(rtc);
+    }
+}
+
+void RtcTimeService::onTimeChangedTrampoline(const void*, const void*, size_t, void* context) {
+    static_cast<RtcTimeService*>(context)->onTimeChanged();
+}
+
+bool RtcTimeService::onStart(ServiceContext& serviceContext) {
+    Device* rtc = findRtcDevice();
+    if (!rtc) {
+        LOG_W(TAG, "No RTC device found");
+        return true; // Continue without RTC
+    }
+
+    if (setSystemTimeFromRtc(rtc)) {
+        // Emit time event so other components know time is now valid
+        system_event_emit(KERNEL_EVENT_TIME_CHANGED, nullptr, 0);
+    }
+
+    event_subscribe_callback(system_event_channel(KERNEL_EVENT_TIME_CHANGED), nullptr, &RtcTimeService::onTimeChangedTrampoline, this, &timeChangedSubscription);
+
+    return true;
+}
+
+void RtcTimeService::onStop(ServiceContext& serviceContext) {
+    if (timeChangedSubscription != nullptr) {
+        event_unsubscribe(timeChangedSubscription);
+        timeChangedSubscription = nullptr;
+    }
+
+    if (rtcDevice) {
+        device_put(rtcDevice);
+        rtcDevice = nullptr;
+    }
+}
+
+extern const ServiceManifest manifest = {
+    .id = "tactility.rtctime",
+    .createService = create<RtcTimeService>
+};
+
+// Precondition: RtcTimeService must already be registered and started. RtcTime.cpp's
+// isAvailable() does NOT use this (it must tolerate the service never having been
+// registered on RTC-less devices) - this is for callers that require the service to exist.
+std::shared_ptr<RtcTimeService> findRtcTimeService() {
+    auto service = findServiceById(manifest.id);
+    assert(service != nullptr);
+    return std::static_pointer_cast<RtcTimeService>(service);
+}
+
+} // namespace tt::service::rtctime
+
+#endif

@@ -1,0 +1,104 @@
+name: Build
+
+inputs:
+  cross_platform:
+    description: Cross-compiles the SDK for this platform in a container instead of building it for the runner (only linux-aarch64)
+    required: false
+    default: ''
+
+runs:
+  using: "composite"
+  # Expects a checkout with submodules
+  steps:
+    # The version of the build, see Buildscripts/ci-version.py
+    - name: 'Version'
+      shell: bash
+      run: printf '%s' "${TT_RELEASE_VERSION:?}" | tee version.txt > build-version.txt && printf '%s' "${TT_RELEASE_SOURCE:?}" > build-source.txt && printf '%s' "${TT_RELEASE_CATALOG:?}" > build-catalog.txt
+    - name: 'Detect platform'
+      id: arch
+      shell: bash
+      # The SDK platform is named <os>-<architecture>, e.g. linux-x86_64 or macos-arm64
+      run: |
+        if [ -n "${{ inputs.cross_platform }}" ]; then
+          echo "value=${{ inputs.cross_platform }}" >> "$GITHUB_OUTPUT"
+        else
+          echo "value=$(uname -s | tr '[:upper:]' '[:lower:]' | sed 's/darwin/macos/')-$(uname -m)" >> "$GITHUB_OUTPUT"
+        fi
+    # The container's sysroot stage runs arm64 packages
+    - name: 'Setup QEMU'
+      if: ${{ inputs.cross_platform != '' }}
+      uses: docker/setup-qemu-action@v3
+      with:
+        platforms: arm64
+    - name: 'Install Ninja'
+      if: ${{ runner.os == 'macOS' }}
+      shell: bash
+      run: brew install ninja
+    - name: 'Setup Python'
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.x'
+    - name: 'Install mbedtls codegen Python dependencies'
+      shell: bash
+      run: pip install -r Libraries/mbedtls/scripts/driver.requirements.txt
+    - name: 'Configure'
+      if: ${{ inputs.cross_platform == '' }}
+      shell: bash
+      run: cmake -S ./ -B buildsim
+    - name: 'Build'
+      if: ${{ inputs.cross_platform == '' }}
+      shell: bash
+      run: cmake --build buildsim --target TactilityKernel lvgl tarlet minmea $(cat Buildscripts/release-sdk-modules.txt)
+    - name: 'Release'
+      if: ${{ inputs.cross_platform == '' }}
+      shell: bash
+      run: python3 Buildscripts/release-sdk-posix.py release/TactilitySDK
+    - name: 'Cross Build'
+      if: ${{ inputs.cross_platform == 'linux-aarch64' }}
+      shell: bash
+      run: Buildscripts/build-linux.sh aarch64 simulator build-sdk-linux-aarch64 TactilityKernel lvgl tarlet minmea $(cat Buildscripts/release-sdk-modules.txt)
+    - name: 'Cross Release'
+      if: ${{ inputs.cross_platform == 'linux-aarch64' }}
+      shell: bash
+      run: python3 Buildscripts/release-sdk-posix.py release/TactilitySDK build-sdk-linux-aarch64 Buildscripts/linux
+    - name: 'Test Integration Prep'
+      shell: bash
+      env:
+        TACTILITY_ARCH: ${{ steps.arch.outputs.value }}
+      # The integration test builds against the SDK of this build, staged in the folder structure that tt expects
+      run: |
+        # sed -i with a suffix works with both GNU and BSD (macOS) sed
+        sed -i.bak "s/^target\.sdk=.*/target.sdk=$(cat version.txt)/" Tests/SdkIntegration/manifest.properties && rm Tests/SdkIntegration/manifest.properties.bak
+        TACTILITY_PLATFORM_PATH="test_sdk/sdk/$(cat version.txt)/platform-$TACTILITY_ARCH"
+        mkdir -p $TACTILITY_PLATFORM_PATH
+        cp -r release/TactilitySDK $TACTILITY_PLATFORM_PATH/TactilitySDK
+        mkdir -p test_sdk/sdk/$(cat version.txt)/tools
+        cp Buildscripts/TactilitySDK/Tools/*.py test_sdk/sdk/$(cat version.txt)/tools/
+        cp -r Buildscripts/TactilitySDK/NewProject test_sdk/sdk/$(cat version.txt)/tools/NewProject
+    - name: 'Test Integration'
+      shell: bash
+      env:
+        TACTILITY_ARCH: ${{ steps.arch.outputs.value }}
+      run: cd Tests/SdkIntegration && TACTILITY_SDK_PATH=../../test_sdk python3 ../../tt.py app build -a $TACTILITY_ARCH
+    - name: 'Test New Project'
+      shell: bash
+      env:
+        TACTILITY_ARCH: ${{ steps.arch.outputs.value }}
+      run: |
+        SDK_VERSION=$(cat version.txt)
+        # The answers are: SDK version, project type, package id, app id and app name. An empty line takes the default.
+        # A module has no app id or app name, so the extra lines are ignored.
+        for type in "" "terminal" "module"; do
+          project_path="$RUNNER_TEMP/new-project-${type:-gui}"
+          mkdir -p "$project_path"
+          (cd "$project_path" && printf '%s\n%s\n\n\n\n' "$SDK_VERSION" "$type" | TACTILITY_SDK_PATH="$GITHUB_WORKSPACE/test_sdk" python3 "$GITHUB_WORKSPACE/tt.py" app create && TACTILITY_SDK_PATH="$GITHUB_WORKSPACE/test_sdk" python3 "$GITHUB_WORKSPACE/tt.py" app build -a $TACTILITY_ARCH)
+          # The project must have produced a binary for the manifest's entry
+          test -f "$project_path/build/package-intermediate/bin/$TACTILITY_ARCH/main.so"
+        done
+    - name: 'Upload Artifact'
+      uses: actions/upload-artifact@v4
+      with:
+        name: TactilitySDK-${{ steps.arch.outputs.value }}
+        path: release/TactilitySDK
+        # A stable build waits for an approval until the apps are published (ADR 0023)
+        retention-days: ${{ github.ref == 'refs/heads/stable' && 30 || 7 }}

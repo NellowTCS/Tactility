@@ -1,13 +1,15 @@
 .idea/
-.DS_Store
 
-build/
 buildsim/
-build-sim/
-cmake-build-*/
+**/build/
+**/build-*/
+!.github/actions/build*/
+cmake*/
 CMakeCache.txt
 *.cbp
 CMakeFiles
+
+Data/data
 
 release/
 
@@ -22,3 +24,18 @@ dependencies.lock
 .gitpod.yml
 
 sdkconfig.board.*.dev
+
+.tactility/
+
+.caveman.json
+.ai/mcp
+.clinerules/
+
+__pycache__
+.DS_Store
+.cache
+.ccache/
+.ccache-stats.txt
+build-version.txt
+build-source.txt
+build-catalog.txt

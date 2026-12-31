@@ -1,0 +1,23 @@
+/dts-v1/;
+
+/include/ "dts/esp32s3.dtsi"
+
+#include <tactility/bindings/root.h>
+#include <tactility/bindings/esp32_usbhost.h>
+#include <tactility/bindings/esp32_flash_fatfs.h>
+
+/ {
+	compatible = "root";
+	model = "Generic ESP32 S3";
+
+	flash_fatfs0 {
+		compatible = "espressif,esp32-flash-fatfs";
+		partition-label = "data";
+		mount-path = "/data";
+	};
+
+	usbhost0 {
+		compatible = "espressif,esp32-usbhost";
+		status = "disabled";
+	};
+};

@@ -1,215 +1,218 @@
 #ifdef ESP_PLATFORM
 
 #include "Tactility/hal/usb/UsbTusb.h"
-#include <Tactility/PartitionsEsp.h>
+#include <tactility/partitions_esp32.h>
 
 #include <sdkconfig.h>
 
 #if CONFIG_TINYUSB_MSC_ENABLED == 1
 
-#include <Tactility/Log.h>
-#include <tinyusb.h>
-#include <tusb_msc_storage.h>
+#include <esp_system.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include <wear_levelling.h>
 
-#define TAG "usb"
-#define EPNUM_MSC 1
-#define TUSB_DESC_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_MSC_DESC_LEN)
-#define SECTOR_SIZE 512
+#include <cstdio>
+
+#include <tactility/device.h>
+#include <tactility/drivers/esp32_sdcard.h>
+#include <tactility/drivers/usb_msc_device.h>
+#include <tactility/log.h>
+
+// Provided by Drivers/spi-nand-module when the board's user storage is a NAND block device.
+// Weak so that boards without the module link and resolve to nullptr. The block-device type is
+// only forward-declared here to avoid pulling esp_blockdev into the shared Tactility component.
+struct esp_blockdev;
+extern "C" struct esp_blockdev* spi_nand_get_user_storage_blockdev(void) __attribute__((weak));
+extern "C" error_t spi_nand_suspend_user_storage(void) __attribute__((weak));
+extern "C" error_t spi_nand_resume_user_storage(void) __attribute__((weak));
+extern "C" error_t spi_nand_sync_user_storage(void) __attribute__((weak));
+
+constexpr auto* TAG = "USB";
 
 namespace tt::hal::usb {
-    extern sdmmc_card_t* _Nullable getCard();
+
+// Set when mass storage was started as part of the dedicated reboot-into-MSC boot flow.
+// Used to decide whether ejecting the volume should automatically reboot back to normal OS.
+static bool startedFromBootMode = false;
+
+static char lastErrorMessage[96] = "";
+
+static sdmmc_card_t* getCard() {
+    sdmmc_card_t* card = nullptr;
+
+    device_for_each(&card, [](auto* device, void* context) {
+        auto* driver = device_get_driver(device);
+        if (driver == nullptr) return true;
+        if (!driver_is_compatible(driver, "espressif,esp32-sdspi") &&
+            !driver_is_compatible(driver, "espressif,esp32-sdmmc")) return true;
+        auto** out = static_cast<sdmmc_card_t**>(context);
+        *out = esp32_sdcard_get_card(device);
+        return *out == nullptr;
+    });
+
+    if (card == nullptr) {
+        LOG_W(TAG, "Couldn't find a mounted SD card");
+    }
+
+    return card;
 }
 
-enum {
-    ITF_NUM_MSC = 0,
-    ITF_NUM_TOTAL
-};
-
-enum {
-    EDPT_CTRL_OUT = 0x00,
-    EDPT_CTRL_IN  = 0x80,
-
-    EDPT_MSC_OUT  = 0x01,
-    EDPT_MSC_IN   = 0x81,
-};
-
-static bool driverInstalled = false;
-
-static tusb_desc_device_t descriptor_config = {
-    .bLength = sizeof(descriptor_config),
-    .bDescriptorType = TUSB_DESC_DEVICE,
-    .bcdUSB = 0x0200,
-    .bDeviceClass = TUSB_CLASS_MISC,
-    .bDeviceSubClass = MISC_SUBCLASS_COMMON,
-    .bDeviceProtocol = MISC_PROTOCOL_IAD,
-    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
-    .idVendor = 0x303A, // TODO: Espressif VID. Do we need to change this?
-    .idProduct = 0x4002,
-    .bcdDevice = 0x100,
-    .iManufacturer = 0x01,
-    .iProduct = 0x02,
-    .iSerialNumber = 0x03,
-    .bNumConfigurations = 0x01
-};
-
-static char const* string_desc_arr[] = {
-    (const char[]) { 0x09, 0x04 },  // 0: is supported language is English (0x0409)
-    "Espressif",                    // 1: Manufacturer
-    "Tactility Device",             // 2: Product
-    "42",                           // 3: Serials
-    "Tactility Mass Storage",       // 4. MSC
-};
-
-static uint8_t const msc_fs_configuration_desc[] = {
-    // Config number, interface count, string index, total length, attribute, power in mA
-    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, 0, TUSB_DESC_TOTAL_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
-
-    // Interface number, string index, EP Out & EP In address, EP size
-    TUD_MSC_DESCRIPTOR(ITF_NUM_MSC, 0, EDPT_MSC_OUT, EDPT_MSC_IN, 64),
-};
-
-#if (TUD_OPT_HIGH_SPEED)
-    static const tusb_desc_device_qualifier_t device_qualifier = {
-    .bLength = sizeof(tusb_desc_device_qualifier_t),
-    .bDescriptorType = TUSB_DESC_DEVICE_QUALIFIER,
-    .bcdUSB = 0x0200,
-    .bDeviceClass = TUSB_CLASS_MISC,
-    .bDeviceSubClass = MISC_SUBCLASS_COMMON,
-    .bDeviceProtocol = MISC_PROTOCOL_IAD,
-    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
-    .bNumConfigurations = 0x01,
-    .bReserved = 0
-};
-
-static uint8_t const msc_hs_configuration_desc[] = {
-    // Config number, interface count, string index, total length, attribute, power in mA
-    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, 0, TUSB_DESC_TOTAL_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
-
-    // Interface number, string index, EP Out & EP In address, EP size
-    TUD_MSC_DESCRIPTOR(ITF_NUM_MSC, 0, EDPT_MSC_OUT, EDPT_MSC_IN, 512),
-};
-#endif // TUD_OPT_HIGH_SPEED
-
-static void storage_mount_changed_cb(tinyusb_msc_event_t* event) {
-    if (event->mount_changed_data.is_mounted) {
-        TT_LOG_I(TAG, "MSC Mounted");
+static void onMountChanged(bool mounted, void* /*context*/) {
+    if (mounted) {
+        LOG_I(TAG, "MSC Mounted");
+        // Storage is only (re)mounted into our own filesystem after the host sends a SCSI
+        // START STOP UNIT eject (see tud_msc_start_stop_cb() in tusb_msc_storage.c). Windows
+        // is known not to send this reliably, so this is a best-effort path for hosts that do
+        // (e.g. Linux/macOS) - the "Return to OS" button on the boot screen is the primary one.
+        // If we got here while booted into MSC mode, it's safe to reboot back into normal OS now.
+        if (startedFromBootMode) {
+            LOG_I(TAG, "MSC ejected by host, rebooting into normal OS");
+            esp_restart();
+        }
     } else {
-        TT_LOG_I(TAG, "MSC Unmounted");
+        LOG_I(TAG, "MSC Unmounted");
     }
 }
 
-static bool ensureDriverInstalled() {
-    if (driverInstalled) {
-        return true;
-    }
-
-    const tinyusb_config_t tusb_cfg = {
-        .device_descriptor = &descriptor_config,
-        .string_descriptor = string_desc_arr,
-        .string_descriptor_count = sizeof(string_desc_arr) / sizeof(string_desc_arr[0]),
-        .external_phy = false,
-#if (TUD_OPT_HIGH_SPEED)
-        .fs_configuration_descriptor = msc_fs_configuration_desc,
-        .hs_configuration_descriptor = msc_hs_configuration_desc,
-        .qualifier_descriptor = &device_qualifier,
-#else
-        .configuration_descriptor = msc_fs_configuration_desc,
-#endif // TUD_OPT_HIGH_SPEED
-        .self_powered = false,
-        .vbus_monitor_io = 0
-    };
-
-    if (tinyusb_driver_install(&tusb_cfg) != ESP_OK) {
-        TT_LOG_E(TAG, "Failed to install TinyUSB driver");
-        return false;
-    }
-
-    driverInstalled = true;
-    return true;
-}
+} // namespace tt::hal::usb
 
 bool tusbIsSupported() { return true; }
 
-bool tusbStartMassStorageWithSdmmc() {
-    ensureDriverInstalled();
+bool tusbStartMassStorageWithSdmmc(bool fromBootMode) {
+    auto* device = usb_msc_device_get();
+    if (device == nullptr) {
+        LOG_E(TAG, "USB MSC device not available");
+        snprintf(tt::hal::usb::lastErrorMessage, sizeof(tt::hal::usb::lastErrorMessage), "USB MSC device not available");
+        return false;
+    }
 
     auto* card = tt::hal::usb::getCard();
     if (card == nullptr) {
-        TT_LOG_E(TAG, "SD card not mounted");
+        LOG_E(TAG, "SD card not mounted");
+        snprintf(tt::hal::usb::lastErrorMessage, sizeof(tt::hal::usb::lastErrorMessage), "SD card not mounted");
+        device_put(device);
         return false;
     }
 
-    const tinyusb_msc_sdmmc_config_t config_sdmmc = {
-        .card = card,
-        .callback_mount_changed = storage_mount_changed_cb,
-        .callback_premount_changed = nullptr,
-        .mount_config = {
-            .format_if_mount_failed = false,
-            .max_files = 5,
-            .allocation_unit_size = 0,
-            .disk_status_check_enable = false,
-            .use_one_fat = false
-        }
-    };
+    tt::hal::usb::startedFromBootMode = fromBootMode;
 
-    auto result = tinyusb_msc_storage_init_sdmmc(&config_sdmmc);
-    if (result != ESP_OK) {
-        TT_LOG_E(TAG, "TinyUSB SDMMC init failed: %s", esp_err_to_name(result));
+    auto result = usb_msc_device_start(device, USB_MSC_DEVICE_SOURCE_SDMMC, card,
+        tt::hal::usb::onMountChanged, nullptr);
+    if (result != ERROR_NONE) {
+        LOG_E(TAG, "TinyUSB SDMMC init failed: %s", error_to_string(result));
+        snprintf(tt::hal::usb::lastErrorMessage, sizeof(tt::hal::usb::lastErrorMessage), "SDMMC init failed: %s (%s)", error_to_string(result), usb_msc_device_get_last_error());
     } else {
-        TT_LOG_I(TAG, "TinyUSB SDMMC init success");
+        LOG_I(TAG, "TinyUSB SDMMC init success");
     }
 
-    return result == ESP_OK;
+    device_put(device);
+    return result == ERROR_NONE;
 }
 
-bool tusbStartMassStorageWithFlash() {
-    TT_LOG_I(TAG, "Starting flash MSC");
-    ensureDriverInstalled();
+bool tusbStartMassStorageWithInternalStorage(bool fromBootMode) {
+    LOG_I(TAG, "Starting internal-storage MSC");
 
-    wl_handle_t handle = tt::getDataPartitionWlHandle();
-    if (handle == WL_INVALID_HANDLE) {
-        TT_LOG_E(TAG, "WL not mounted for /data");
+    auto* device = usb_msc_device_get();
+    if (device == nullptr) {
+        LOG_E(TAG, "USB MSC device not available");
+        snprintf(tt::hal::usb::lastErrorMessage, sizeof(tt::hal::usb::lastErrorMessage), "USB MSC device not available");
         return false;
     }
 
-    const tinyusb_msc_spiflash_config_t config_flash = {
-        .wl_handle = handle,
-        .callback_mount_changed = storage_mount_changed_cb,
-        .callback_premount_changed = nullptr,
-        .mount_config = {
-            .format_if_mount_failed = false,
-            .max_files = 5,
-            .allocation_unit_size = 0,
-            .disk_status_check_enable = false,
-            .use_one_fat = false
-        }
-    };
-
-    esp_err_t result = tinyusb_msc_storage_init_spiflash(&config_flash);
-    if (result != ESP_OK) {
-        TT_LOG_E(TAG, "TinyUSB flash init failed: %s", esp_err_to_name(result));
-    } else {
-        TT_LOG_I(TAG, "TinyUSB flash init success");
+    wl_handle_t wl_handle = get_data_partition_wl_handle();
+    struct esp_blockdev* blockdev = nullptr;
+    if (wl_handle == WL_INVALID_HANDLE && spi_nand_get_user_storage_blockdev != nullptr) {
+        blockdev = spi_nand_get_user_storage_blockdev();
     }
-    return result == ESP_OK;
+
+    if (wl_handle == WL_INVALID_HANDLE && blockdev == nullptr) {
+        LOG_E(TAG, "No internal storage mounted");
+        snprintf(tt::hal::usb::lastErrorMessage, sizeof(tt::hal::usb::lastErrorMessage), "No internal storage mounted");
+        device_put(device);
+        return false;
+    }
+
+    tt::hal::usb::startedFromBootMode = fromBootMode;
+
+    error_t result;
+    if (blockdev != nullptr) {
+        // Hand the NAND volume to the host: release the local FAT mount first, as the USB
+        // host and the OS must not write the same filesystem concurrently.
+        if (spi_nand_suspend_user_storage != nullptr) {
+            error_t suspend_error = spi_nand_suspend_user_storage();
+            if (suspend_error != ERROR_NONE) {
+                LOG_E(TAG, "Failed to unmount local NAND volume: %s", error_to_string(suspend_error));
+                snprintf(tt::hal::usb::lastErrorMessage, sizeof(tt::hal::usb::lastErrorMessage),
+                         "NAND unmount failed: %s", error_to_string(suspend_error));
+                device_put(device);
+                return false;
+            }
+        }
+        result = usb_msc_device_start(device, USB_MSC_DEVICE_SOURCE_BLOCKDEV, &blockdev,
+            tt::hal::usb::onMountChanged, nullptr);
+    } else {
+        result = usb_msc_device_start(device, USB_MSC_DEVICE_SOURCE_FLASH,
+            &wl_handle, tt::hal::usb::onMountChanged, nullptr);
+    }
+
+    if (result != ERROR_NONE) {
+        LOG_E(TAG, "TinyUSB MSC init failed: %s", error_to_string(result));
+        snprintf(tt::hal::usb::lastErrorMessage, sizeof(tt::hal::usb::lastErrorMessage), "Storage init failed: %s (%s)", error_to_string(result), usb_msc_device_get_last_error());
+        // The local volume was unmounted before the host took over. Put it back so the OS keeps
+        // working if mass storage never started.
+        if (blockdev != nullptr && spi_nand_resume_user_storage != nullptr) {
+            error_t resume_error = spi_nand_resume_user_storage();
+            if (resume_error != ERROR_NONE) {
+                LOG_E(TAG, "Failed to remount the local NAND volume: %s", error_to_string(resume_error));
+            }
+        }
+    } else {
+        LOG_I(TAG, "TinyUSB MSC init success");
+    }
+    device_put(device);
+    return result == ERROR_NONE;
+}
+
+const char* tusbGetLastError() {
+    return tt::hal::usb::lastErrorMessage;
 }
 
 void tusbStop() {
-    tinyusb_msc_storage_deinit();
+    auto* device = usb_msc_device_get();
+    if (device != nullptr) {
+        usb_msc_device_stop(device);
+        // Stop the MSC device first so the host cannot write between the flush and teardown.
+        // The NAND block device remains valid after the MSC storage is torn down.
+        if (spi_nand_sync_user_storage != nullptr) {
+            error_t sync_error = spi_nand_sync_user_storage();
+            if (sync_error != ERROR_NONE) {
+                LOG_W(TAG, "Failed to flush NAND writes: %s", error_to_string(sync_error));
+            }
+        }
+        device_put(device);
+    }
 }
 
-bool tusbCanStartMassStorageWithFlash() {
-    return tusbIsSupported() && (tt::getDataPartitionWlHandle() != WL_INVALID_HANDLE);
+bool tusbCanStartMassStorageWithInternalStorage() {
+    if (!tusbIsSupported()) {
+        return false;
+    }
+    if (get_data_partition_wl_handle() != WL_INVALID_HANDLE) {
+        return true;
+    }
+    return spi_nand_get_user_storage_blockdev != nullptr &&
+           spi_nand_get_user_storage_blockdev() != nullptr;
 }
 
 #else
 
 bool tusbIsSupported() { return false; }
-bool tusbStartMassStorageWithSdmmc() { return false; }
-bool tusbStartMassStorageWithFlash() { return false; }
+bool tusbStartMassStorageWithSdmmc(bool /*fromBootMode*/) { return false; }
+bool tusbStartMassStorageWithInternalStorage(bool /*fromBootMode*/) { return false; }
 void tusbStop() {}
-bool tusbCanStartMassStorageWithFlash() { return false; }
+bool tusbCanStartMassStorageWithInternalStorage() { return false; }
+const char* tusbGetLastError() { return ""; }
 
 #endif // CONFIG_TINYUSB_MSC_ENABLED
 

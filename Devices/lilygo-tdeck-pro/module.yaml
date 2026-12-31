@@ -1,0 +1,10 @@
+dependencies:
+  - Platforms/platform-esp32
+  - Drivers/cst328-module
+  - Drivers/uc8253-module
+  - Drivers/tca8418-module
+  - Drivers/sy6970-module
+  - Drivers/bq25896-module
+  - Drivers/sx126x-module
+  - Drivers/gps-uart-module
+dts: lilygo,tdeck-pro.dts

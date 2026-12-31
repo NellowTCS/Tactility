@@ -4,21 +4,54 @@ inputs:
   cdn_version:
     description: The version that determines the path on the CDN
     required: true
+  run_id:
+    description: The workflow run that made the artifacts. Empty for the current run.
+    required: false
+    default: ''
+  github_token:
+    description: A token that can read the artifacts of another run. Needed with run_id.
+    required: false
+    default: ''
 
 runs:
   using: 'composite'
   steps:
-    - name: 'Download all-firmwares'
+    # Only the artifacts that are published (the firmwares, simulators and Linux builds), not the symbols
+    - name: 'Download artifacts'
+      if: inputs.run_id == ''
       uses: actions/download-artifact@v4
       with:
-        name: 'all-firmwares'
-        path: firmwares
-    - name: 'Install boto3'
+        pattern: '{Tactility-!(*-symbols|*.bin),Simulator-*,LinuxDesktop-*}'
+        path: artifacts
+    # download-artifact only lists the first 100 artifacts of another run, so the others would be left out
+    - name: 'Download artifacts of another run'
+      if: inputs.run_id != ''
       shell: bash
-      run: pip install boto3
+      env:
+        GH_TOKEN: ${{ inputs.github_token }}
+        REPOSITORY: ${{ github.repository }}
+        RUN_ID: ${{ inputs.run_id }}
+      run: |
+        names=$(gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts" --jq '.artifacts[].name' |
+          grep -E '^(Tactility-|Simulator-|LinuxDesktop-)' | grep -v -E -e '-symbols$' -e '\.bin$')
+        for name in $names; do
+          gh run download "$RUN_ID" --repo "$REPOSITORY" --name "$name" --dir "artifacts/$name"
+        done
+    - name: 'Install boto3 and fonttools'
+      shell: bash
+      # fonttools makes the language packs, see Buildscripts/language-pack.py
+      run: pip install boto3 fonttools
     - name: 'Generate files'
       shell: bash
-      run: version=`cat version.txt` && python Buildscripts/CDN/generate-files.py firmwares firmwares-cdn $version
+      run: version=`cat version.txt` && python Buildscripts/CDN/generate-firmware-files.py artifacts artifacts-cdn $version
+    # Before the firmware files, so a published firmware never refers to fonts that aren't uploaded yet
+    - name: 'Upload remote assets'
+      shell: bash
+      run: python Buildscripts/CDN/upload-remote-assets.py ${{ env.CDN_ID }} ${{ env.CDN_TOKEN_NAME }} ${{ env.CDN_TOKEN_VALUE }}
     - name: 'Upload files'
       shell: bash
-      run: python Buildscripts/CDN/upload-files.py firmwares-cdn ${{ inputs.cdn_version }} ${{ env.CDN_ID }} ${{ env.CDN_TOKEN_NAME }} ${{ env.CDN_TOKEN_VALUE }}
+      run: python Buildscripts/CDN/upload-firmware-files.py artifacts-cdn ${{ inputs.cdn_version }} ${{ env.CDN_ID }} ${{ env.CDN_TOKEN_NAME }} ${{ env.CDN_TOKEN_VALUE }}
+    # Never fails the job: without the secrets or on an API error, the files refresh when their cache expires
+    - name: 'Purge CDN cache'
+      shell: bash
+      run: python Buildscripts/CDN/purge-firmware-cache.py artifacts-cdn ${{ inputs.cdn_version }} || true

@@ -1,15 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
 
-set(CMAKE_CXX_STANDARD 23)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-
 if (DEFINED ENV{ESP_IDF_VERSION})
     idf_component_register(
         SRC_DIRS "Source/"
         INCLUDE_DIRS "Source/"
         PRIV_INCLUDE_DIRS "Private/"
-        REQUIRES lvgl
+        REQUIRES lvgl lodepng-module
     )
 
 else()
@@ -29,6 +25,6 @@ else()
     )
 
     target_link_libraries(lv_screenshot
-        PUBLIC lvgl
+        PUBLIC lvgl lodepng-module
     )
 endif()

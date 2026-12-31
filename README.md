@@ -1,14 +1,13 @@
 ## Overview
 
 Tactility is an operating system that focuses on the ESP32 microcontroller family.
+It can load apps from SD card that were built with native C/C++ SDKs.
 
-See [https://tactility.one](https://tactility.one) for more information.
+Links:
 
-![photo of devices running Tactility](Documentation/pics/tactility-devices.webp)&nbsp;&nbsp;![screenshot of launcher app](Documentation/pics/screenshot-Launcher.png)
-
-You can run built-in apps or start them from an SD card. It's easy to manage system settings:
-
-![screenshot off app list app](Documentation/pics/screenshot-AppList.png)&nbsp;&nbsp;![screenshot of settings app](Documentation/pics/screenshot-Settings.png)
+- [Main website](https://tactilityproject.org)
+- [Installer](https://install.tactilityproject.org)
+- [Documentation](https://docs.tactilityproject.org)
 
 ## License
 

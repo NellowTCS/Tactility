@@ -1,15 +1,15 @@
 #pragma once
 
+#include <service/instance.h>
+
+#include <tactility/Allocator.hpp>
+#include <tactility/Memory.hpp>
+
 #include <memory>
 
 namespace tt::service {
 
-enum class State {
-    Starting,
-    Started,
-    Stopping,
-    Stopped
-};
+using State = ::ServiceState;
 
 // Forward declaration
 class ServiceContext;
@@ -25,7 +25,10 @@ public:
     virtual void onStop(ServiceContext& serviceContext) {}
 };
 
+/** Creates a service for ServiceManifest::createService. The result is released with deleteObject(), see ServiceManifest. */
 template<typename T>
-std::shared_ptr<Service> create() { return std::shared_ptr<T>(new T); }
+void* create(const ::ServiceManifest* /*manifest*/) {
+    return newObject<::std::shared_ptr<Service>>(::std::allocate_shared<T>(OptExternalAllocator<T>()));
+}
 
 }

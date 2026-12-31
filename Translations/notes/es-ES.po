@@ -1,0 +1,34 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: es-ES\n"
+
+msgid "Notes"
+msgstr "Notas"
+
+msgid "Notes..."
+msgstr "Notas..."
+
+msgid "Untitled"
+msgstr "Sin título"
+
+msgid "New"
+msgstr "Nuevo"
+
+msgid "Save"
+msgstr "Guardar"
+
+msgid "Save as"
+msgstr "Guardar como"
+
+msgid "Open"
+msgstr "Abrir"
+
+msgid "Unsaved changes"
+msgstr "Cambios sin guardar"
+
+msgid "Do you want to save this note?"
+msgstr "¿Quieres guardar esta nota?"
+
+msgid "Discard"
+msgstr "Descartar"

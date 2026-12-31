@@ -1,142 +1,236 @@
 #include "Tactility/app/alertdialog/AlertDialog.h"
 
-#include "Tactility/lvgl/Toolbar.h"
-#include "Tactility/service/loader/Loader.h"
+#include <app/event.h>
+#include <app/manager.h>
+#include <app/manifest.h>
+#include <app/scheduler.h>
+#include <app/start.h>
 
-#include <Tactility/StringUtils.h>
-#include <Tactility/TactilityCore.h>
+#include <lvgl_window_manager/system_bars.h>
+#include <lvgl_window_manager/window_manager.h>
+
+#include <tactility/check.h>
+#include <tactility/log.h>
+#include <tactility/memory.h>
 
 #include <lvgl.h>
+#include <lvgl/devices/indev.h>
+#include <lvgl/grid_navigation.h>
+#include <localisation/tr.h>
 
 namespace tt::app::alertdialog {
 
-#define PARAMETER_BUNDLE_KEY_TITLE "title"
-#define PARAMETER_BUNDLE_KEY_MESSAGE "message"
-#define PARAMETER_BUNDLE_KEY_BUTTON_LABELS "buttonLabels"
-#define RESULT_BUNDLE_KEY_INDEX "index"
+constexpr auto* TAG = "AlertDialog";
 
-#define PARAMETER_ITEM_CONCATENATION_TOKEN ";;"
-#define DEFAULT_TITLE "Select..."
+extern const ::AppManifest manifest;
 
-#define TAG "selection_dialog"
+namespace {
 
-extern const AppManifest manifest;
-
-LaunchId start(const std::string& title, const std::string& message, const std::vector<std::string>& buttonLabels) {
-    std::string items_joined = string::join(buttonLabels, PARAMETER_ITEM_CONCATENATION_TOKEN);
-    auto bundle = std::make_shared<Bundle>();
-    bundle->putString(PARAMETER_BUNDLE_KEY_TITLE, title);
-    bundle->putString(PARAMETER_BUNDLE_KEY_MESSAGE, message);
-    bundle->putString(PARAMETER_BUNDLE_KEY_BUTTON_LABELS, items_joined);
-    return app::start(manifest.appId, bundle);
-}
-
-LaunchId start(const std::string& title, const std::string& message, const std::vector<const char*>& buttonLabels) {
-    std::string items_joined = string::join(buttonLabels, PARAMETER_ITEM_CONCATENATION_TOKEN);
-    auto bundle = std::make_shared<Bundle>();
-    bundle->putString(PARAMETER_BUNDLE_KEY_TITLE, title);
-    bundle->putString(PARAMETER_BUNDLE_KEY_MESSAGE, message);
-    bundle->putString(PARAMETER_BUNDLE_KEY_BUTTON_LABELS, items_joined);
-    return app::start(manifest.appId, bundle);
-}
-
-LaunchId start(const std::string& title, const std::string& message) {
-    auto bundle = std::make_shared<Bundle>();
-    bundle->putString(PARAMETER_BUNDLE_KEY_TITLE, title);
-    bundle->putString(PARAMETER_BUNDLE_KEY_MESSAGE, message);
-    bundle->putString(PARAMETER_BUNDLE_KEY_BUTTON_LABELS, "OK");
-    return app::start(manifest.appId, bundle);
-}
-
-int32_t getResultIndex(const Bundle& bundle) {
-    int32_t index = -1;
-    bundle.optInt32(RESULT_BUNDLE_KEY_INDEX, index);
-    return index;
-}
-
-static std::string getTitleParameter(std::shared_ptr<const Bundle> bundle) {
-    std::string result;
-    if (bundle->optString(PARAMETER_BUNDLE_KEY_TITLE, result)) {
-        return result;
-    } else {
-        return DEFAULT_TITLE;
-    }
-}
-
-
-class AlertDialogApp : public App {
-
-    static void onButtonClickedCallback(lv_event_t* e) {
-        auto app = std::static_pointer_cast<AlertDialogApp>(getCurrentApp());
-        assert(app != nullptr);
-        app->onButtonClicked(e);
-    }
-
-    void onButtonClicked(lv_event_t* e) {
-        auto index = reinterpret_cast<std::size_t>(lv_event_get_user_data(e));
-        TT_LOG_I(TAG, "Selected item at index %d", index);
-
-        auto bundle = std::make_unique<Bundle>();
-        bundle->putInt32(RESULT_BUNDLE_KEY_INDEX, (int32_t)index);
-        setResult(Result::Ok, std::move(bundle));
-
-        stop(manifest.appId);
-    }
-
-    static void createButton(lv_obj_t* parent, const std::string& text, size_t index) {
-        lv_obj_t* button = lv_button_create(parent);
-        lv_obj_t* button_label = lv_label_create(button);
-        lv_obj_align(button_label, LV_ALIGN_CENTER, 0, 0);
-        lv_label_set_text(button_label, text.c_str());
-        lv_obj_add_event_cb(button, onButtonClickedCallback, LV_EVENT_SHORT_CLICKED, (void*)index);
-    }
-
-public:
-
-    void onShow(AppContext& app, lv_obj_t* parent) override {
-        auto parameters = app.getParameters();
-        tt_check(parameters != nullptr, "Parameters missing");
-
-        std::string title = getTitleParameter(app.getParameters());
-        lv_obj_t* toolbar = lvgl::toolbar_create(parent, title);
-        lv_obj_align(toolbar, LV_ALIGN_TOP_MID, 0, 0);
-
-        lv_obj_t* message_label = lv_label_create(parent);
-        lv_obj_align(message_label, LV_ALIGN_CENTER, 0, 0);
-        lv_obj_set_width(message_label, LV_PCT(80));
-        lv_obj_set_style_text_align(message_label, LV_TEXT_ALIGN_CENTER, 0);
-
-        std::string message;
-        if (parameters->optString(PARAMETER_BUNDLE_KEY_MESSAGE, message)) {
-            lv_label_set_text(message_label, message.c_str());
-            lv_label_set_long_mode(message_label, LV_LABEL_LONG_WRAP);
-        }
-
-        lv_obj_t* button_wrapper = lv_obj_create(parent);
-        lv_obj_set_flex_flow(button_wrapper, LV_FLEX_FLOW_ROW);
-        lv_obj_set_size(button_wrapper, LV_PCT(100), LV_SIZE_CONTENT);
-        lv_obj_set_style_pad_all(button_wrapper, 0, 0);
-        lv_obj_set_flex_align(button_wrapper, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_border_width(button_wrapper, 0, 0);
-        lv_obj_align(button_wrapper, LV_ALIGN_BOTTOM_MID, 0, -4);
-
-        std::string items_concatenated;
-        if (parameters->optString(PARAMETER_BUNDLE_KEY_BUTTON_LABELS, items_concatenated)) {
-            std::vector<std::string> labels = string::split(items_concatenated, PARAMETER_ITEM_CONCATENATION_TOKEN);
-            size_t index = 0;
-            for (const auto& label: labels) {
-                createButton(button_wrapper, label, index++);
-            }
-        }
-    }
+struct Context {
+    uint32_t appInstanceId;
+    // The arguments of appMain()
+    int argc = 0;
+    char** argv = nullptr;
+    // The eventual appMain() return value (= this dialog's APP_EVENT_RESULT result code) -
+    // written here by onButtonPressed() (LVGL thread) before it emits APP_EVENT_CLOSE, read by
+    // appMain() (this dialog's own thread) after waking from that event. No atomic/lock needed:
+    // the emit/await pair between the two already establishes happens-before ordering, same as
+    // every other cross-thread Context field write in this codebase's converted apps.
+    int32_t result = 1; // Cancelled - safety-net default if closed without pressing a button
 };
 
-extern const AppManifest manifest = {
-    .appId = "AlertDialog",
-    .appName = "Alert Dialog",
-    .appCategory = Category::System,
-    .appFlags = AppManifest::Flags::Hidden,
-    .createApp = create<AlertDialogApp>
+struct ButtonContext {
+    Context* ctx;
+    int32_t index;
+};
+
+void onButtonDeleted(lv_event_t* e) {
+    delete static_cast<ButtonContext*>(lv_event_get_user_data(e));
+}
+
+void onButtonPressed(lv_event_t* e) {
+    auto* btnCtx = static_cast<ButtonContext*>(lv_event_get_user_data(e));
+    LOG_I(TAG, "Selected item at index %d", (int)btnCtx->index);
+    btnCtx->ctx->result = btnCtx->index;
+    app_event_emit_close(btnCtx->ctx->appInstanceId);
+}
+
+lv_obj_t* createButton(Context* ctx, lv_obj_t* parent, const std::string& text, int32_t index) {
+    lv_obj_t* button = lv_button_create(parent);
+    lv_obj_t* button_label = lv_label_create(button);
+    lv_obj_align(button_label, LV_ALIGN_CENTER, 0, 0);
+    lv_label_set_text(button_label, text.c_str());
+    auto* btnCtx = new ButtonContext { ctx, index };
+    lv_obj_add_event_cb(button, onButtonPressed, LV_EVENT_SHORT_CLICKED, btnCtx);
+    lv_obj_add_event_cb(button, onButtonDeleted, LV_EVENT_DELETE, btnCtx);
+    return button;
+}
+
+/** Scrolls the message by most of its visible height, which is the page buttons' step */
+void scrollMessage(void* messageWrapper, int32_t direction) {
+    auto* wrapper = static_cast<lv_obj_t*>(messageWrapper);
+    const int32_t step = lv_obj_get_height(wrapper) * 4 / 5;
+    // A positive step moves the content down, which shows the text before it
+    lv_obj_scroll_by_bounded(wrapper, 0, direction * step, LV_ANIM_ON);
+}
+
+void onSystemPreviousPage(void* messageWrapper) { scrollMessage(messageWrapper, 1); }
+void onSystemNextPage(void* messageWrapper) { scrollMessage(messageWrapper, -1); }
+
+void createWidgets(lv_obj_t* parent, Context* ctx) {
+    // argv layout: [0]=title, [1]=message, [2..argc)=button labels.
+    int argc = ctx->argc;
+    char** argv = ctx->argv;
+
+    lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
+
+    window_manager_toolbar_create(parent, ctx->appInstanceId, argv[0]);
+
+    // The message scrolls when it doesn't fit. The spacers center a short message and collapse for a long one.
+    lv_obj_t* message_wrapper = lv_obj_create(parent);
+    lv_obj_set_width(message_wrapper, LV_PCT(100));
+    lv_obj_set_flex_grow(message_wrapper, 1);
+    lv_obj_set_flex_flow(message_wrapper, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(message_wrapper, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_scroll_dir(message_wrapper, LV_DIR_VER);
+    lv_obj_set_style_border_width(message_wrapper, 0, LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_opa(message_wrapper, LV_OPA_TRANSP, LV_STATE_DEFAULT);
+
+    lv_obj_t* top_spacer = lv_obj_create(message_wrapper);
+    lv_obj_set_size(top_spacer, 0, 0);
+    lv_obj_set_flex_grow(top_spacer, 1);
+    lv_obj_set_clickable(top_spacer, false);
+
+    lv_obj_t* message_label = lv_label_create(message_wrapper);
+    lv_obj_set_width(message_label, LV_PCT(90));
+    lv_obj_set_style_text_align(message_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(message_label, argv[1]);
+    lv_label_set_long_mode(message_label, LV_LABEL_LONG_WRAP);
+
+    lv_obj_t* bottom_spacer = lv_obj_create(message_wrapper);
+    lv_obj_set_size(bottom_spacer, 0, 0);
+    lv_obj_set_flex_grow(bottom_spacer, 1);
+    lv_obj_set_clickable(bottom_spacer, false);
+
+    lv_obj_t* button_wrapper = lv_obj_create(parent);
+    lv_obj_set_flex_flow(button_wrapper, LV_FLEX_FLOW_ROW);
+    lv_obj_set_size(button_wrapper, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_align(button_wrapper, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_border_width(button_wrapper, 0, 0);
+    // Ensures showing selection state for keyboard/encoder devices
+    lv_obj_set_style_pad_all(button_wrapper, 0, LV_ALIGN_DEFAULT);
+    lv_obj_set_style_pad_column(button_wrapper, 12, LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_ver(button_wrapper, 4, LV_STATE_DEFAULT);
+
+    lv_obj_t* first_button = nullptr;
+    for (int32_t index = 0; index < argc - 2; index++) {
+        lv_obj_t* button = createButton(ctx, button_wrapper, argv[2 + index], index);
+        if (first_button == nullptr) {
+            first_button = button;
+        }
+    }
+
+    // The arrow keys move between the buttons as one row
+    lvgl_grid_navigation_add(button_wrapper);
+
+    // A message that doesn't fit is scrolled with the page buttons of the system bars, for devices without touch
+    lv_obj_update_layout(parent);
+    if (lv_obj_get_scroll_top(message_wrapper) + lv_obj_get_scroll_bottom(message_wrapper) > 0) {
+        system_bars_set_page_button_callbacks(onSystemPreviousPage, onSystemNextPage, message_wrapper);
+        system_bars_set_page_buttons_visible(true);
+    }
+
+    if (first_button != nullptr && !lvgl_indev_exists(LV_INDEV_TYPE_POINTER)) {
+        lv_group_focus_obj(button_wrapper);
+        lv_gridnav_set_focused(button_wrapper, first_button, LV_ANIM_OFF);
+    }
+}
+
+int32_t appMain(int argc, char* argv[]) {
+    LOG_W(TAG, "This app is deprecated and will be removed: use window_manager_alert_dialog()");
+    if (argc < 2) {
+        LOG_E(TAG, "The title and message are missing");
+        return -1;
+    }
+    uint32_t appInstanceId = app_scheduler_current_app_id();
+    Context ctx { appInstanceId };
+    ctx.argc = argc;
+    ctx.argv = argv;
+
+    TaskEventGroup event_group {};
+    task_event_group_construct(&event_group);
+
+    AppEventSubscription sub {};
+    check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
+
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
+    while (!shouldClose) {
+        task_event_group_wait_any(&event_group, nullptr, portMAX_DELAY);
+
+        AppEvent event {};
+        while (app_event_poll(&sub, &event) == ERROR_NONE) {
+            if (event.type == APP_EVENT_CLOSE) {
+                shouldClose = true;
+                break;
+            }
+        }
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            window_manager_end(window);
+        }
+    }
+
+    window_manager_close(window);
+    check(app_event_unsubscribe(&sub) == ERROR_NONE);
+    task_event_group_destruct(&event_group);
+
+    return ctx.result;
+}
+
+} // namespace
+
+namespace {
+
+// Builds argv = [title, message, buttonLabels...] for app_start_with_context().
+std::vector<const char*> buildArgv(const std::string& title, const std::string& message, const std::vector<std::string>& buttonLabels) {
+    std::vector<const char*> argv { title.c_str(), message.c_str() };
+    for (const auto& label: buttonLabels) {
+        argv.push_back(label.c_str());
+    }
+    return argv;
+}
+
+} // namespace
+
+uint32_t start(uint32_t callerAppInstanceId, const std::string& title, const std::string& message, const std::vector<std::string>& buttonLabels) {
+    auto argv = buildArgv(title, message, buttonLabels);
+    uint32_t instanceId = 0;
+    AppStartContext context = app_start_context_for_manifest(&manifest);
+    app_start_context_set_arguments_ext(&context, static_cast<int>(argv.size()), argv.data());
+    app_start_context_set_parent(&context, callerAppInstanceId);
+    app_start_with_context(&context, &instanceId);
+    return instanceId;
+}
+
+uint32_t start(uint32_t callerAppInstanceId, const std::string& title, const std::string& message) {
+    return start(callerAppInstanceId, title, message, std::vector<std::string> { tr("OK") });
+}
+
+extern const ::AppManifest manifest = {
+    .id = "tactility.alertdialog",
+    .name = "Alert Dialog",
+    .category = APP_CATEGORY_SYSTEM,
+    .location = { .type = APP_LOCATION_MEMORY, .location = reinterpret_cast<void*>(appMain) },
+    .flags = APP_MANIFEST_FLAG_HIDDEN,
+    // window_manager_remove() rebuilds the resurfaced window's widgets on this task
+    .stack = { .depth =  6144, .desired_memory_capability = MEMORY_CAPABILITY_EXTERNAL },
 };
 
 }

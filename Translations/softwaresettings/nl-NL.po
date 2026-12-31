@@ -1,0 +1,121 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: nl-NL\n"
+
+msgid "Cancel"
+msgstr "Annuleren"
+
+msgid "Software"
+msgstr "Software"
+
+msgid "App Hub Repositories"
+msgstr "App Hub-repositories"
+
+msgid "{} repository"
+msgstr "{} repository"
+
+msgid "{} repositories"
+msgstr "{} repositories"
+
+msgid "{} from {}"
+msgstr "{} van {}"
+
+msgid "Couldn't check for updates."
+msgstr "Controleren op updates is mislukt."
+
+msgid "Installing: {}%"
+msgstr "Installeren: {}%"
+
+msgid "The update couldn't be installed."
+msgstr "De update kon niet worden geïnstalleerd."
+
+msgid "Restart to use update"
+msgstr "Herstart om de update te gebruiken"
+
+msgid "Install"
+msgstr "Installeren"
+
+msgid "Update channel"
+msgstr "Updatekanaal"
+
+msgid "Stable"
+msgstr "Stabiel"
+
+msgid "Beta"
+msgstr "Bèta"
+
+msgid "Download and install version {}? Keep the device powered on until the update is installed."
+msgstr "Versie {} downloaden en installeren? Laat het apparaat aan totdat de update is geïnstalleerd."
+
+msgid "Install update"
+msgstr "Update installeren"
+
+msgid "Update installed"
+msgstr "Update geïnstalleerd"
+
+msgid "Restart now to use the new version?"
+msgstr "Nu herstarten om de nieuwe versie te gebruiken?"
+
+msgid "Later"
+msgstr "Later"
+
+msgid "Restart"
+msgstr "Herstarten"
+
+msgid "Develop"
+msgstr "Ontwikkeling"
+
+msgid "Snapshot"
+msgstr "Snapshot"
+
+msgid "Up to date"
+msgstr "Up-to-date"
+
+msgid "Update available"
+msgstr "Update beschikbaar"
+
+msgid "Check"
+msgstr "Controleren"
+
+msgid "Update"
+msgstr "Bijwerken"
+
+msgid "Checking..."
+msgstr "Controleren..."
+
+msgid "Updating..."
+msgstr "Bijwerken..."
+
+msgid "Version {}, built on {}"
+msgstr "Versie {}, gebouwd op {}"
+
+msgid "Force update"
+msgstr "Update forceren"
+
+msgid "Download and install the latest build of the {} channel, also when it isn't newer? Keep the device powered on until the update is installed."
+msgstr "De nieuwste build van het kanaal {} downloaden en installeren, ook als die niet nieuwer is? Laat het apparaat aan totdat de update is geïnstalleerd."
+
+msgid "Preparing update..."
+msgstr "Update voorbereiden..."
+
+msgid "This update needs a full install with the web flasher."
+msgstr "Deze update vereist een volledige installatie met de webflasher."
+
+msgid "Incompatible update"
+msgstr "Incompatibele update"
+
+msgid "Install this update from install.tactilityproject.org"
+msgstr "Installeer deze update via install.tactilityproject.org"
+
+msgid "Not available yet"
+msgstr "Nog niet beschikbaar"
+
+msgid "This channel has no builds for this device yet. Use Develop until then."
+msgstr "Dit kanaal heeft nog geen builds voor dit apparaat. Gebruik tot dan Ontwikkeling."
+
+msgid "Restart failed"
+msgstr "Herstarten mislukt"
+
+msgid "The device couldn't restart. Try again?"
+msgstr "Het apparaat kon niet herstarten. Opnieuw proberen?"

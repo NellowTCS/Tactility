@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# Reviews only run when requested with a "@coderabbitai review" or "@coderabbitai full review" comment.
+reviews:
+  auto_review:
+    enabled: false
+  # Keeps reviews within the file limit: generated code, vendored data and translations
+  path_filters:
+    - "!Modules/lvgl-module/source/themes/lv_theme_material*"
+    - "!Modules/mesh-meshtastic-module/generated/**"
+    - "!Data/sources/certificates/cacert.pem"
+    - "!Translations/**/*.po"
+chat:
+  # Only members of the GitHub organization can request reviews and talk to CodeRabbit in comments
+  allow_non_org_members: false

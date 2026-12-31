@@ -1,0 +1,139 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: nl-NL\n"
+
+msgid " · largest block {}"
+msgstr " · grootste blok {}"
+
+msgid "(unnamed)"
+msgstr "(naamloos)"
+
+msgid "About"
+msgstr "Over"
+
+msgid "All"
+msgstr "Alles"
+
+msgid "Chip"
+msgstr "Chip"
+
+msgid "Device"
+msgstr "Apparaat"
+
+msgid "Display"
+msgstr "Scherm"
+
+msgid "Flash"
+msgstr "Flash"
+
+msgid "Internal"
+msgstr "Intern"
+
+msgid "External"
+msgstr "Extern"
+
+msgid "RAM"
+msgstr "RAM"
+
+msgid "Low stack first"
+msgstr "Weinig stack eerst"
+
+msgid "Memory"
+msgstr "Geheugen"
+
+msgid "Model"
+msgstr "Model"
+
+msgid "Paused"
+msgstr "Gepauzeerd"
+
+msgid "Paused tasks"
+msgstr "Gepauzeerde taken"
+
+msgid "Priority"
+msgstr "Prioriteit"
+
+msgid "Ready"
+msgstr "Gereed"
+
+msgid "Ready to run"
+msgstr "Klaar om te draaien"
+
+msgid "Running"
+msgstr "Actief"
+
+msgid "Running now"
+msgstr "Nu actief"
+
+msgid "SD card"
+msgstr "SD-kaart"
+
+msgid "Software"
+msgstr "Software"
+
+msgid "Stack minimum"
+msgstr "Minimale stack"
+
+msgid "State"
+msgstr "Status"
+
+msgid "Storage"
+msgstr "Opslag"
+
+msgid "Tasks"
+msgstr "Taken"
+
+msgid "Uptime"
+msgstr "Looptijd"
+
+msgid "Vendor"
+msgstr "Fabrikant"
+
+msgid "Version {}"
+msgstr "Versie {}"
+
+msgid "Waiting"
+msgstr "Wachtend"
+
+msgid "Waiting for something"
+msgstr "Wacht op iets"
+
+msgid "{} d {} h"
+msgstr "{} d {} u"
+
+msgid "{} free of {}"
+msgstr "{} vrij van {}"
+
+msgid "{} h {} min"
+msgstr "{} u {} min"
+
+msgid "{} min"
+msgstr "{} min"
+
+msgid "{} · {} cores"
+msgstr "{} · {} kernen"
+
+msgid "Build"
+msgstr "Build"
+
+msgid "Created"
+msgstr "Aangemaakt"
+
+msgid "Source"
+msgstr "Bron"
+
+msgid "Pull request #{}"
+msgstr "Pull request #{}"
+
+msgid "Local build"
+msgstr "Lokale build"
+
+msgid "Branch {}"
+msgstr "Branch {}"
+
+msgid "Failed devices"
+msgstr "Mislukte apparaten"
+
+msgid "Waiting for another device"
+msgstr "Wacht op een ander apparaat"

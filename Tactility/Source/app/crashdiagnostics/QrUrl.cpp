@@ -1,9 +1,9 @@
 #ifdef ESP_PLATFORM
 
 #include <Tactility/app/crashdiagnostics/QrUrl.h>
-#include <Tactility/kernel/PanicHandler.h>
 
-#include <sstream>
+#include <cstdio>
+#include <string>
 #include <vector>
 
 #if CONFIG_IDF_TARGET_ARCH_XTENSA
@@ -14,8 +14,7 @@
 
 #include <sdkconfig.h>
 
-std::string getUrlFromCrashData() {
-    auto crash_data = getRtcCrashData();
+std::string getUrlFromCrashData(const CrashData& crash_data) {
     std::vector<uint32_t> stack_buffer(crash_data.callstackLength * 2);
     for (int i = 0; i < crash_data.callstackLength; ++i) {
         const CallstackFrame&frame = crash_data.callstack[i];
@@ -33,24 +32,22 @@ std::string getUrlFromCrashData() {
 #endif
     }
 
-    std::stringstream stream;
+    // Version, architecture, board identifier and stack trace
+    std::string url = "https://oops.tactilityproject.org?v=" TT_VERSION "&a=" CONFIG_IDF_TARGET "&b=" CONFIG_TT_DEVICE_ID "&s=";
 
-    stream << "https://oops.tactility.one";
-    stream << "?v=" << TT_VERSION; // Version
-    stream << "&a=" << CONFIG_IDF_TARGET; // Architecture
-    stream << "&b=" << CONFIG_TT_DEVICE_ID; // Board identifier
-    stream << "&s="; // Stacktrace
-
+    char number[12];
     for (int i = crash_data.callstackLength - 1; i >= 0; --i) {
         uint32_t pc = stack_buffer[(i * 2)];
-        stream << std::hex << pc;
+        snprintf(number, sizeof(number), "%lx", static_cast<unsigned long>(pc));
+        url += number;
 #if CRASH_DATA_INCLUDES_SP
         uint32_t sp = stack_buffer[(i * 2) + 1];
-        stream << std::hex << sp;
+        snprintf(number, sizeof(number), "%lx", static_cast<unsigned long>(sp));
+        url += number;
 #endif
     }
 
-    return stream.str();
+    return url;
 }
 
 #endif

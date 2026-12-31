@@ -1,0 +1,370 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt-BR\n"
+
+msgid "Amber"
+msgstr "Âmbar"
+
+msgid "Approximate"
+msgstr "Aproximada"
+
+msgid "Auto-connect"
+msgstr "Conectar automaticamente"
+
+msgid "Black"
+msgstr "Preto"
+
+msgid "Brightness"
+msgstr "Brilho"
+
+msgid "Can't access {}"
+msgstr "Não é possível acessar {}"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Close"
+msgstr "Fechar"
+
+msgid "Confirmation"
+msgstr "Confirmação"
+
+msgid "Connect"
+msgstr "Conectar"
+
+msgid "Custom"
+msgstr "Personalizado"
+
+msgid "Cyan"
+msgstr "Ciano"
+
+msgid "Dark grey"
+msgstr "Cinza-escuro"
+
+msgid "Disabled"
+msgstr "Desativado"
+
+msgid "Disconnect"
+msgstr "Desconectar"
+
+msgid "Enabled"
+msgstr "Ativado"
+
+msgid "Enter to confirm"
+msgstr "Enter para confirmar"
+
+msgid "Error"
+msgstr "Erro"
+
+msgid "Failed to start USB mass storage:"
+msgstr "Falha ao iniciar o armazenamento em massa USB:"
+
+msgid "File not found"
+msgstr "Arquivo não encontrado"
+
+msgid "Forget"
+msgstr "Esquecer"
+
+msgid "Green"
+msgstr "Verde"
+
+msgid "Grey"
+msgstr "Cinza"
+
+msgid "Insert SD card and reboot."
+msgstr "Insira um cartão SD e reinicie."
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "Light grey"
+msgstr "Cinza-claro"
+
+msgid "Loading..."
+msgstr "Carregando..."
+
+msgid "Mesh"
+msgstr "Mesh"
+
+msgid "Mode"
+msgstr "Modo"
+
+msgid "Navy"
+msgstr "Azul-marinho"
+
+msgid "Never"
+msgstr "Nunca"
+
+msgid "No"
+msgstr "Não"
+
+msgid "No networks found."
+msgstr "Nenhuma rede encontrada."
+
+msgid "None"
+msgstr "Nenhum"
+
+msgid "Normal"
+msgstr "Normal"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "Only the cause is known: {}"
+msgstr "Apenas a causa é conhecida: {}"
+
+msgid "Oops! We've crashed ..."
+msgstr "Ops! Ocorreu uma falha ..."
+
+msgid "Open"
+msgstr "Abrir"
+
+msgid "Power off failed."
+msgstr "Falha ao desligar."
+
+msgid "Precise"
+msgstr "Precisa"
+
+msgid "Press any key to continue"
+msgstr "Pressione qualquer tecla para continuar"
+
+msgid "Press any key to reboot"
+msgstr "Pressione qualquer tecla para reiniciar"
+
+msgid "Press any key to return to the OS"
+msgstr "Pressione qualquer tecla para voltar ao sistema"
+
+msgid "Radios, auto-start and app modules stay off until restart."
+msgstr "Rádios, início automático e módulos de apps ficam desligados até reiniciar."
+
+msgid "Restart device"
+msgstr "Reinicie o dispositivo"
+
+msgid "Retry"
+msgstr "Tentar novamente"
+
+msgid "Safe mode"
+msgstr "Modo de segurança"
+
+msgid "Select"
+msgstr "Selecionar"
+
+msgid "Select boot mode"
+msgstr "Selecione o modo de inicialização"
+
+msgid "Storage not found."
+msgstr "Armazenamento não encontrado."
+
+msgid "Tap to select, hold to confirm"
+msgstr "Toque para selecionar, segure para confirmar"
+
+msgid "The system crashed repeatedly"
+msgstr "O sistema falhou repetidamente"
+
+msgid "Timeout"
+msgstr "Tempo limite"
+
+msgid "Touch the screen to continue"
+msgstr "Toque na tela para continuar"
+
+msgid "Touch the screen to reboot"
+msgstr "Toque na tela para reiniciar"
+
+msgid "Touch the screen to return to the OS"
+msgstr "Toque na tela para voltar ao sistema"
+
+msgid "White"
+msgstr "Branco"
+
+msgid "Yes"
+msgstr "Sim"
+
+msgid "Settings"
+msgstr "Configurações"
+
+msgid "Notifications"
+msgstr "Notificações"
+
+msgid "Clear"
+msgstr "Limpar"
+
+msgid "No notifications"
+msgstr "Nenhuma notificação"
+
+msgid "now"
+msgstr "agora"
+
+msgid "{} crashed"
+msgstr "{} falhou"
+
+msgid "{} new message"
+msgstr "{} nova mensagem"
+
+msgid "{} new messages"
+msgstr "{} novas mensagens"
+
+msgid "Standby"
+msgstr "Espera"
+
+msgid "Suspend"
+msgstr "Suspender"
+
+msgid "Reboot"
+msgstr "Reiniciar"
+
+msgid "Power off"
+msgstr "Desligar"
+
+msgid "Enter filename"
+msgstr "Digite o nome do arquivo"
+
+msgid "Can't select this"
+msgstr "Não é possível selecionar isto"
+
+msgid "Failed to open the folder"
+msgstr "Falha ao abrir a pasta"
+
+msgid "Add repository"
+msgstr "Adicionar repositório"
+
+msgid "Apps from a third party repository are not checked by the Tactility project. They can contain harmful software that steals your data or damages your device. Only add a repository that you trust."
+msgstr "Os apps de repositórios de terceiros não são verificados pelo projeto Tactility. Eles podem conter software nocivo que rouba seus dados ou danifica seu dispositivo. Adicione apenas repositórios em que você confia."
+
+msgid "Continue"
+msgstr "Continuar"
+
+msgid "The address must start with https://"
+msgstr "O endereço deve começar com https://"
+
+msgid "The address of the repository, starting with https://"
+msgstr "O endereço do repositório, começando com https://"
+
+msgid "The change could not be saved."
+msgstr "Não foi possível salvar a alteração."
+
+msgid "There is no room for more repositories."
+msgstr "Não há espaço para mais repositórios."
+
+msgid "Third party apps"
+msgstr "Apps de terceiros"
+
+msgid "The list of apps could not be updated."
+msgstr "Não foi possível atualizar a lista de aplicativos."
+
+msgid "This repository is in the list already."
+msgstr "Este repositório já está na lista."
+
+msgid "App Hub Repositories"
+msgstr "Repositórios do App Hub"
+
+msgid "Tactility update available"
+msgstr "Atualização do Tactility disponível"
+
+msgid "Version {} is ready to install"
+msgstr "A versão {} está pronta para instalar"
+
+msgid "Install version {} from install.tactilityproject.org"
+msgstr "Instale a versão {} em install.tactilityproject.org"
+
+msgid "Language pack"
+msgstr "Pacote de idioma"
+
+msgid "Download"
+msgstr "Baixar"
+
+msgid "Downloading..."
+msgstr "Baixando..."
+
+msgid "Preparing fonts..."
+msgstr "Preparando as fontes..."
+
+msgid "The language pack could not be downloaded."
+msgstr "Não foi possível baixar o pacote de idioma."
+
+msgid "The downloaded language pack is damaged."
+msgstr "O pacote de idioma baixado está danificado."
+
+msgid "Not enough storage: {} MB is needed and {} MB is free."
+msgstr "Armazenamento insuficiente: são necessários {} MB e há {} MB livres."
+
+msgid "The fonts of the language could not be prepared."
+msgstr "Não foi possível preparar as fontes do idioma."
+
+msgid "{} needs a language pack. Download it?"
+msgstr "{} precisa de um pacote de idioma. Baixar?"
+
+msgid "{} language pack"
+msgstr "Pacote de idioma {}"
+
+msgid "Connect to Wi-Fi to download the language pack."
+msgstr "Conecte-se ao Wi-Fi para baixar o pacote de idioma."
+
+msgid "Downloading the language pack: {}%"
+msgstr "Baixando o pacote de idioma: {}%"
+
+msgid "The language pack is updated. Tap to restart."
+msgstr "O pacote de idioma foi atualizado. Toque para reiniciar."
+
+msgid "The language pack could not be downloaded. Tap to retry."
+msgstr "Não foi possível baixar o pacote de idioma. Toque para tentar novamente."
+
+msgid "The task could not be started. Try again."
+msgstr "Não foi possível iniciar a tarefa. Tente novamente."
+
+msgid "The language could not be saved."
+msgstr "Não foi possível salvar o idioma."
+
+msgid "The Fonts app could not be opened."
+msgstr "Não foi possível abrir o app Fontes."
+
+msgid "The settings could not be saved."
+msgstr "Não foi possível salvar as configurações."
+
+msgid "Firmware update"
+msgstr "Atualização de firmware"
+
+msgid "The firmware was updated successfully."
+msgstr "O firmware foi atualizado."
+
+msgid "The new firmware failed to start, so the previous firmware was restored."
+msgstr "O novo firmware não iniciou, então o firmware anterior foi restaurado."
+
+msgid "The update channel Main is now called Stable."
+msgstr "O canal de atualização Main agora se chama Estável."
+
+msgid "The update channel Beta is now called Develop."
+msgstr "O canal de atualização Beta agora se chama Develop."
+
+msgid "The update channel Develop is now called Snapshot."
+msgstr "O canal de atualização Develop agora se chama Snapshot."
+
+msgid "Some apps don't work with this firmware. Update them in App Hub."
+msgstr "Alguns apps não funcionam com este firmware. Atualize-os no App Hub."
+
+msgid "Pairing"
+msgstr "Parear"
+
+msgid "Type {} on {}"
+msgstr "Digite {} em {}"
+
+msgid "Does {} show {}?"
+msgstr "{} mostra {}?"
+
+msgid "Enter the passkey that {} shows"
+msgstr "Digite a senha que {} mostra"
+
+msgid "Pairing with {} failed"
+msgstr "Falha ao parear com {}"
+
+msgid "Default"
+msgstr "Padrão"
+
+msgid "Palette"
+msgstr "Paleta"
+
+msgid "Hue"
+msgstr "Matiz"
+
+msgid "Saturation"
+msgstr "Saturação"

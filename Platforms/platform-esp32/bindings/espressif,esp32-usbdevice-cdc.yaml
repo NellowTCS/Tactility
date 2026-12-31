@@ -1,0 +1,17 @@
+description: ESP32 USB device-mode CDC-ACM addon (composites a USB serial console interface into whichever primary class - HID or MIDI - is active, or stands alone with no primary; deliberately excluded from MSC, which always presents as plain mass storage with no console). Requires CONFIG_TINYUSB_CDC_ENABLED.
+
+compatible: "espressif,esp32-usbdevice-cdc"
+
+properties:
+  _unused:
+    type: int
+    default: 0
+    description: Placeholder required by the binding schema; this driver has no other device-tree configuration.
+  console-at-boot:
+    type: boolean
+    default: false
+    description: |
+      Install the CDC-ACM console at boot as the only USB device function, without waiting for
+      a primary class (MSC/HID/MIDI) to claim the slot. Use this on boards that would otherwise
+      expose no USB device at boot, e.g. when mass storage has no mounted medium. A later
+      primary-class claim tears the standalone console down first.

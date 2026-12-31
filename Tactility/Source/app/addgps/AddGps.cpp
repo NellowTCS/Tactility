@@ -1,187 +1,376 @@
-#include "Tactility/StringUtils.h"
-#include "Tactility/app/AppManifest.h"
-#include "Tactility/app/alertdialog/AlertDialog.h"
-#include "Tactility/hal/gps/GpsDevice.h"
-#include "Tactility/hal/uart/Uart.h"
-#include "Tactility/lvgl/Style.h"
-#include "Tactility/lvgl/Toolbar.h"
-#include "Tactility/service/gps/GpsService.h"
+#define L10N_APP "addgps"
+#include <Tactility/i18n/AppDomain.h>
+#include <Tactility/app/dialog/Dialog.h>
+#include <Tactility/lvgl/Style.h>
 
+#include <app/event.h>
+#include <app/manager.h>
+#include <app/manifest.h>
+#include <app/scheduler.h>
+
+#include <lvgl_window_manager/window_manager.h>
+
+#include <lvgl/fonts.h>
+#include <lvgl/icons/shared.h>
+#include <lvgl/lvgl.h>
+#include <lvgl/widgets/card.h>
+#include <lvgl/widgets/toolbar.h>
+#include <tactility/check.h>
+#include <tactility/drivers/uart_controller.h>
+#include <tactility/log.h>
+
+#include <gps/gps.h>
+#include <gps/gps_settings.h>
+
+#include "SelectionState.h"
+
+#include <array>
 #include <cstring>
 #include <lvgl.h>
+#include <string>
+#include <vector>
 
 namespace tt::app::addgps {
 
-constexpr const char* TAG = "AddGps";
+constexpr auto* TAG = "AddGps";
 
-class AddGpsApp final : public App {
+extern const ::AppManifest manifest;
 
-private:
+namespace {
 
-    lv_obj_t* uartDropdown = nullptr;
-    lv_obj_t* modelDropdown = nullptr;
-    lv_obj_t* baudDropdown = nullptr;
+struct Context {
+    uint32_t appInstanceId;
+    TaskEventGroup* eventGroup = nullptr;
+    uint32_t selectUartBit = 0;
+    uint32_t selectModelBit = 0;
+    uint32_t selectBaudBit = 0;
+    uint32_t addBit = 0;
+    /** Signaled after a selection dialog stores its result and originating kind. */
+    uint32_t selectResultBit = 0;
+    SelectionState selectionState;
 
-    // Store as string instead of int, so app startup doesn't require parsing all entries.
-    // We only need to parse back to int when adding the new GPS entry
+    // Committed state, which survives widget rebuilds
+    std::string uartName;
+    size_t modelIndex = 0;
+    size_t baudIndex = 0;
+
+    // Valid while the window is shown
+    lv_obj_t* uartValueLabel = nullptr;
+    lv_obj_t* modelValueLabel = nullptr;
+    lv_obj_t* baudValueLabel = nullptr;
+
+    // The bus names that the open bus selection dialog shows
+    std::vector<std::string> uartNames;
+
     std::array<uint32_t, 6> baudRates = { 9600, 19200, 28800, 38400, 57600, 115200 };
-    const char* baudRatesDropdownValues = "9600\n19200\n28800\n38400\n57600\n115200";
+};
 
-    static void onAddGpsCallback(lv_event_t* event) {
-        auto* app = (AddGpsApp*)lv_event_get_user_data(event);
-        app->onAddGps();
+
+std::vector<std::string> getModelNames() {
+    std::vector<std::string> result;
+    for (int model = GpsModel::GPS_MODEL_UNKNOWN; model <= GpsModel::GPS_MODEL_UC6580; model++) {
+        // GPS_MODEL_UNKNOWN makes the driver probe for the model
+        result.emplace_back(model == GPS_MODEL_UNKNOWN ? tr("Auto-detect") : gps_model_to_string(static_cast<GpsModel>(model)));
+    }
+    return result;
+}
+
+std::vector<std::string> getBaudNames(Context* ctx) {
+    std::vector<std::string> result;
+    for (auto baud_rate : ctx->baudRates) {
+        result.push_back(std::to_string(baud_rate));
+    }
+    return result;
+}
+
+/** Requires the LVGL lock */
+void updateViews(Context* ctx) {
+    lv_label_set_text(ctx->uartValueLabel, ctx->uartName.empty() ? tr("None") : ctx->uartName.c_str());
+    lv_label_set_text(ctx->modelValueLabel, getModelNames()[ctx->modelIndex].c_str());
+    lv_label_set_text(ctx->baudValueLabel, std::to_string(ctx->baudRates[ctx->baudIndex]).c_str());
+}
+
+void onSelectUartPressed(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    task_event_group_signal(ctx->eventGroup, ctx->selectUartBit);
+}
+
+void onSelectModelPressed(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    task_event_group_signal(ctx->eventGroup, ctx->selectModelBit);
+}
+
+void onSelectBaudPressed(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    task_event_group_signal(ctx->eventGroup, ctx->selectBaudBit);
+}
+
+void onAddGpsPressed(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    task_event_group_signal(ctx->eventGroup, ctx->addBit);
+}
+
+/**
+ * Saves the selected configuration, and shows an alert when it fails.
+ * @return true when it was added
+ */
+bool addGps(Context* ctx) {
+    GpsConfiguration new_configuration = {
+        .uart_name = { 0x00 },
+        .baud_rate = ctx->baudRates[ctx->baudIndex],
+        // Warning: This assumes that the enum is a regularly indexed one that starts at 0
+        .model = (GpsModel)ctx->modelIndex
+    };
+
+    strncpy(new_configuration.uart_name, ctx->uartName.c_str(), sizeof(new_configuration.uart_name) - 1);
+    if (new_configuration.uart_name[0] == 0x00) {
+        dialog::alert(ctx->appInstanceId, tr("Error"), tr("You must select a bus/uart."));
+        return false;
     }
 
-    void onAddGps() {
-        auto selected_baud_index = lv_dropdown_get_selected(baudDropdown);
+    LOG_I(TAG, "Saving: uart=%s, model=%d, baud=%u", new_configuration.uart_name, (int)new_configuration.model, (unsigned)new_configuration.baud_rate);
+    error_t error = gps_settings_add_configuration(&new_configuration);
+    if (error == ERROR_ALREADY_EXISTS) {
+        dialog::alert(ctx->appInstanceId, tr("Error"), tr("A GPS is already configured for this bus."));
+    } else if (error != ERROR_NONE) {
+        dialog::alert(ctx->appInstanceId, tr("Error"), tr("Failed to add configuration"));
+    }
+    return error == ERROR_NONE;
+}
 
-        auto new_configuration = hal::gps::GpsConfiguration {
-            .uartName = { 0x00 },
-            .baudRate = baudRates[selected_baud_index],
-            // Warning: This assumes that the enum is a regularly indexed one that starts at 0
-            .model = (hal::gps::GpsModel)lv_dropdown_get_selected(modelDropdown)
-        };
+std::vector<std::string> getUartNames() {
+    std::vector<std::string> names;
+    device_for_each_of_type(&UART_CONTROLLER_TYPE, &names, [](auto* device, auto* context) {
+        static_cast<std::vector<std::string>*>(context)->emplace_back(device->name);
+        return true;
+    });
+    return names;
+}
 
-        lv_dropdown_get_selected_str(uartDropdown, new_configuration.uartName, sizeof(new_configuration.uartName));
-        if (new_configuration.uartName[0] == 0x00) {
-            alertdialog::start("Error", "You must select a bus/uart.");
-            return;
+/**
+ * Creates a row with a title, the selected value below it, and a tr("Select") button.
+ * @return the label of the selected value
+ */
+lv_obj_t* createSelectRow(lv_obj_t* parent, const char* title, lv_event_cb_t onSelectPressed, Context* ctx) {
+    // Transparent, so the card provides the background
+    auto* row = lv_obj_create(parent);
+    lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_all(row, 0, LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_STATE_DEFAULT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_border_width(row, 0, LV_STATE_DEFAULT);
+    lv_obj_set_scrollable(row, false);
+
+    // The texts take the width that the button leaves. Texts that don't fit scroll.
+    auto* texts = lv_obj_create(row);
+    lv_obj_set_height(texts, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(texts, 1);
+    lv_obj_set_flex_flow(texts, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_all(texts, 0, LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_row(texts, 0, LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(texts, 0, LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_opa(texts, LV_OPA_TRANSP, LV_STATE_DEFAULT);
+    lv_obj_set_scrollable(texts, false);
+
+    auto* title_label = lv_label_create(texts);
+    lv_obj_set_width(title_label, LV_PCT(100));
+    lv_label_set_long_mode(title_label, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+    lv_label_set_text(title_label, title);
+
+    auto* value_label = lv_label_create(texts);
+    lv_obj_set_width(value_label, LV_PCT(100));
+    lv_label_set_long_mode(value_label, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+    lv_obj_set_style_text_font(value_label, lvgl_get_text_font(FONT_SIZE_SMALL), LV_STATE_DEFAULT);
+
+    auto* select_button = lv_button_create(row);
+    lv_label_set_text(lv_label_create(select_button), tr("Select"));
+    lv_obj_add_event_cb(select_button, onSelectPressed, LV_EVENT_SHORT_CLICKED, ctx);
+
+    return value_label;
+}
+
+void createWidgets(lv_obj_t* parent, Context* ctx) {
+    lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
+
+    auto* toolbar = window_manager_toolbar_create(parent, ctx->appInstanceId, tr("Add GPS"));
+
+    auto* main_wrapper = lv_obj_create(parent);
+    lv_obj_set_width(main_wrapper, LV_PCT(100));
+    lv_obj_set_flex_grow(main_wrapper, 1);
+    lv_obj_set_flex_flow(main_wrapper, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(main_wrapper, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_border_width(main_wrapper, 0, 0);
+    lvgl::obj_set_style_bg_invisible(main_wrapper);
+
+    auto* card = lvgl_card_create(main_wrapper);
+    lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+
+    ctx->uartValueLabel = createSelectRow(card, tr("Bus"), onSelectUartPressed, ctx);
+    ctx->modelValueLabel = createSelectRow(card, tr("Model"), onSelectModelPressed, ctx);
+    ctx->baudValueLabel = createSelectRow(card, tr("Baud"), onSelectBaudPressed, ctx);
+
+    // region Button
+
+    auto* add_button = lv_button_create(main_wrapper);
+    lv_label_set_text(lv_label_create(add_button), tr("Add"));
+    lv_obj_add_event_cb(add_button, onAddGpsPressed, LV_EVENT_SHORT_CLICKED, ctx);
+
+    // endregion
+
+    updateViews(ctx);
+}
+
+error_t startSelection(Context* ctx, const char* title, const std::vector<std::string>& items) {
+    return dialog::selection(ctx->appInstanceId, title, items, [](int32_t selected, void* userData) {
+        auto* ctx = static_cast<Context*>(userData);
+        if (ctx->selectionState.complete(selected)) {
+            task_event_group_signal(ctx->eventGroup, ctx->selectResultBit);
         }
+    }, ctx);
+}
 
-        TT_LOG_I(TAG, "Saving: uart=%s, model=%lu, baud=%lu", new_configuration.uartName, (uint32_t)new_configuration.model, new_configuration.baudRate);
+/** @return the selected index, or -1 when the dialog was dismissed */
+int32_t getSelectionResult(int32_t selected, size_t itemCount) {
+    return (selected >= 0 && selected < static_cast<int32_t>(itemCount)) ? selected : -1;
+}
 
-        auto service = service::gps::findGpsService();
-        std::vector<tt::hal::gps::GpsConfiguration> configurations;
-        if (service != nullptr) {
-            service->getGpsConfigurations(configurations);
-            for (auto& stored_configuration: configurations) {
-                if (strcmp(stored_configuration.uartName, new_configuration.uartName) == 0) {
-                    auto message = std::string("Bus \"{}\" is already in use in another configuration", (const char*)new_configuration.uartName);
-                    app::alertdialog::start("Error", message.c_str());
-                    return;
+int32_t appMain(int argc, char* argv[]) {
+    uint32_t appInstanceId = app_scheduler_current_app_id();
+    Context ctx {};
+    ctx.appInstanceId = appInstanceId;
+
+    TaskEventGroup event_group {};
+    task_event_group_construct(&event_group);
+    ctx.eventGroup = &event_group;
+    check(task_event_group_claim_bit(&event_group, &ctx.selectUartBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&event_group, &ctx.selectModelBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&event_group, &ctx.selectBaudBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&event_group, &ctx.selectResultBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&event_group, &ctx.addBit) == ERROR_NONE);
+
+    AppEventSubscription sub {};
+    check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
+
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE;
+    bool retrySelectionStart = false;
+    while (!shouldClose) {
+        uint32_t flags = 0;
+        task_event_group_wait_any(&event_group, &flags, retrySelectionStart ? pdMS_TO_TICKS(50) : portMAX_DELAY);
+
+        // Consume a completed selection before adding or starting newer requests.
+        if (flags & ctx.selectResultBit) {
+            SelectionState::Result result {};
+            if (ctx.selectionState.takeResult(result)) {
+                switch (result.kind) {
+                    case SelectionState::Kind::Uart: {
+                        auto selected = getSelectionResult(result.selected, ctx.uartNames.size());
+                        if (selected >= 0) ctx.uartName = ctx.uartNames[selected];
+                        break;
+                    }
+                    case SelectionState::Kind::Model: {
+                        auto selected = getSelectionResult(result.selected, getModelNames().size());
+                        if (selected >= 0) ctx.modelIndex = selected;
+                        break;
+                    }
+                    case SelectionState::Kind::Baud: {
+                        auto selected = getSelectionResult(result.selected, ctx.baudRates.size());
+                        if (selected >= 0) ctx.baudIndex = selected;
+                        break;
+                    }
                 }
             }
+        }
 
-            if (!service->addGpsConfiguration(new_configuration)) {
-                app::alertdialog::start("Error", "Failed to add configuration");
-            } else {
-                stop();
+        if ((flags & ctx.addBit) != 0 && addGps(&ctx)) {
+            shouldClose = true;
+        }
+
+        if (flags & ctx.selectUartBit) ctx.selectionState.request(SelectionState::Kind::Uart);
+        if (flags & ctx.selectModelBit) ctx.selectionState.request(SelectionState::Kind::Model);
+        if (flags & ctx.selectBaudBit) ctx.selectionState.request(SelectionState::Kind::Baud);
+
+        SelectionState::Kind kind;
+        while (ctx.selectionState.beginNext(kind)) {
+            const char* title = nullptr;
+            std::vector<std::string> items;
+            error_t error = ERROR_NONE;
+            switch (kind) {
+                case SelectionState::Kind::Uart:
+                    ctx.uartNames = getUartNames();
+                    if (ctx.uartNames.empty()) {
+                        ctx.selectionState.failStart();
+                        dialog::alert(ctx.appInstanceId, tr("Error"), tr("No bus/uart found."));
+                        continue;
+                    }
+                    title = tr("Bus");
+                    error = startSelection(&ctx, title, ctx.uartNames);
+                    break;
+                case SelectionState::Kind::Model:
+                    title = tr("Model");
+                    items = getModelNames();
+                    error = startSelection(&ctx, title, items);
+                    break;
+                case SelectionState::Kind::Baud:
+                    title = tr("Baud");
+                    items = getBaudNames(&ctx);
+                    error = startSelection(&ctx, title, items);
+                    break;
             }
+            if (error != ERROR_NONE) {
+                ctx.selectionState.failStart();
+                if (error == ERROR_RESOURCE_BUSY) {
+                    ctx.selectionState.request(kind);
+                    retrySelectionStart = true;
+                    break;
+                }
+                retrySelectionStart = false;
+                LOG_E(TAG, "Failed to show selection dialog: %s", error_to_string(error));
+                continue;
+            }
+            retrySelectionStart = false;
+            break;
+        }
+
+        AppEvent event {};
+        while (app_event_poll(&sub, &event) == ERROR_NONE) {
+            if (event.type == APP_EVENT_CLOSE) {
+                shouldClose = true;
+            }
+            if (shouldClose) break;
+        }
+
+        WindowContent content {};
+        if (!shouldClose && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            } else {
+                updateViews(&ctx);
+            }
+            window_manager_end(window);
         }
     }
 
-public:
+    window_manager_close(window);
+    check(app_event_unsubscribe(&sub) == ERROR_NONE);
+    task_event_group_destruct(&event_group);
 
-    void onShow(AppContext& app, lv_obj_t* parent) final {
-        lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
-        lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
-
-        lvgl::toolbar_create(parent, app);
-
-        auto* main_wrapper = lv_obj_create(parent);
-        lv_obj_set_width(main_wrapper, LV_PCT(100));
-        lv_obj_set_flex_grow(main_wrapper, 1);
-        lv_obj_set_flex_flow(main_wrapper, LV_FLEX_FLOW_COLUMN);
-        lv_obj_set_style_pad_all(main_wrapper, 0, 0);
-        lv_obj_set_style_border_width(main_wrapper, 0, 0);
-        lvgl::obj_set_style_bg_invisible(main_wrapper);
-
-        // region Uart
-
-        auto* uart_wrapper = lv_obj_create(main_wrapper);
-        lv_obj_set_size(uart_wrapper, LV_PCT(100), LV_SIZE_CONTENT);
-        lv_obj_set_style_pad_ver(uart_wrapper, 0, 0);
-        lv_obj_set_style_border_width(uart_wrapper, 0, 0);
-        lvgl::obj_set_style_bg_invisible(uart_wrapper);
-
-        uartDropdown = lv_dropdown_create(uart_wrapper);
-
-        auto uart_names = hal::uart::getNames();
-        uart_names.insert(uart_names.begin(), "");
-        auto uart_options = string::join(uart_names, "\n");
-        lv_dropdown_set_options(uartDropdown, uart_options.c_str());
-        lv_obj_align(uartDropdown, LV_ALIGN_TOP_RIGHT, 0, 0);
-        lv_obj_set_width(uartDropdown, LV_PCT(50));
-        lv_obj_set_style_border_color(uartDropdown, lv_color_hex(0xFAFAFA), LV_PART_MAIN);
-        lv_obj_set_style_border_width(uartDropdown, 1, LV_PART_MAIN);
-
-        auto* uart_label = lv_label_create(uart_wrapper);
-        lv_obj_align(uart_label, LV_ALIGN_TOP_LEFT, 0, 10);
-        lv_label_set_text(uart_label, "Bus");
-
-        // region Model
-
-        auto* model_wrapper = lv_obj_create(main_wrapper);
-        lv_obj_set_size(model_wrapper, LV_PCT(100), LV_SIZE_CONTENT);
-        lv_obj_set_style_pad_ver(model_wrapper, 0, 0);
-        lv_obj_set_style_border_width(model_wrapper, 0, 0);
-        lvgl::obj_set_style_bg_invisible(model_wrapper);
-
-        modelDropdown = lv_dropdown_create(model_wrapper);
-
-        auto model_names = hal::gps::getModels();
-        auto model_options = string::join(model_names, "\n");
-        lv_dropdown_set_options(modelDropdown, model_options.c_str());
-        lv_obj_align(modelDropdown, LV_ALIGN_TOP_RIGHT, 0, 0);
-        lv_obj_set_width(modelDropdown, LV_PCT(50));
-        lv_obj_set_style_border_color(modelDropdown, lv_color_hex(0xFAFAFA), LV_PART_MAIN);
-        lv_obj_set_style_border_width(modelDropdown, 1, LV_PART_MAIN);
-
-        auto* model_label = lv_label_create(model_wrapper);
-        lv_obj_align(model_label, LV_ALIGN_TOP_LEFT, 0, 10);
-        lv_label_set_text(model_label, "Model");
-
-        // endregion
-
-        // region Baud
-        auto* baud_wrapper = lv_obj_create(main_wrapper);
-        lv_obj_set_size(baud_wrapper, LV_PCT(100), LV_SIZE_CONTENT);
-        lv_obj_set_style_pad_ver(baud_wrapper, 0, 0);
-        lv_obj_set_style_border_width(baud_wrapper, 0, 0);
-        lvgl::obj_set_style_bg_invisible(baud_wrapper);
-
-        baudDropdown = lv_dropdown_create(baud_wrapper);
-        lv_dropdown_set_options(baudDropdown, baudRatesDropdownValues);
-        lv_obj_align(baudDropdown, LV_ALIGN_TOP_RIGHT, 0, 0);
-        lv_obj_set_width(baudDropdown, LV_PCT(50));
-        lv_obj_set_style_border_color(baudDropdown, lv_color_hex(0xFAFAFA), LV_PART_MAIN);
-        lv_obj_set_style_border_width(baudDropdown, 1, LV_PART_MAIN);
-
-        auto* baud_rate_label = lv_label_create(baud_wrapper);
-        lv_obj_align(baud_rate_label, LV_ALIGN_TOP_LEFT, 0, 10);
-        lv_label_set_text(baud_rate_label, "Baud");
-
-        // endregion
-
-        // region Button
-
-        auto* button_wrapper = lv_obj_create(main_wrapper);
-        lv_obj_set_size(button_wrapper, LV_PCT(100), LV_SIZE_CONTENT);
-        lv_obj_set_style_pad_ver(button_wrapper, 0, 0);
-        lv_obj_set_style_border_width(button_wrapper, 0, 0);
-        lvgl::obj_set_style_bg_invisible(button_wrapper);
-
-        auto* add_button = lv_button_create(button_wrapper);
-        lv_obj_align(add_button, LV_ALIGN_TOP_MID, 0, 0);
-        auto* add_label = lv_label_create(add_button);
-        lv_label_set_text(add_label, "Add");
-        lv_obj_add_event_cb(add_button, onAddGpsCallback, LV_EVENT_SHORT_CLICKED, this);
-
-        // endregion
-    }
-};
-
-extern const AppManifest manifest = {
-    .appId = "AddGps",
-    .appName = "Add GPS",
-    .appIcon = LV_SYMBOL_GPS,
-    .appCategory = Category::System,
-    .appFlags = AppManifest::Flags::Hidden,
-    .createApp = create<AddGpsApp>
-};
-
-void start() {
-    app::start(manifest.appId);
+    return 0;
 }
+
+} // namespace
+
+extern const ::AppManifest manifest = {
+    .id = "tactility.addgps",
+    .name = "Add GPS",
+    .category = APP_CATEGORY_SYSTEM,
+    .location = { APP_LOCATION_MEMORY, reinterpret_cast<void*>(appMain) },
+    .flags = APP_MANIFEST_FLAG_HIDDEN,
+    .stack = {}
+};
 
 } // namespace

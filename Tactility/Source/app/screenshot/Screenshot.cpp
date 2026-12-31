@@ -1,291 +1,118 @@
-#include <Tactility/Tactility.h>
 #include <Tactility/TactilityConfig.h>
-
-#include <Tactility/Timer.h>
-#include <Tactility/kernel/Kernel.h>
 
 #if TT_FEATURE_SCREENSHOT_ENABLED
 
-#include <Tactility/app/App.h>
-#include <Tactility/app/AppManifest.h>
-#include <Tactility/lvgl/Lvgl.h>
-#include <Tactility/lvgl/LvglSync.h>
-#include <Tactility/lvgl/Toolbar.h>
-#include <Tactility/service/screenshot/Screenshot.h>
+#include <app/manifest.h>
 
-constexpr auto* TAG = "Screenshot";
+#include <tactility/filesystem/fs.h>
+#include <tactility/freertos/freertos.h>
+#include <tactility/memory.h>
+#include <tactility/paths.h>
+
+#include <lvgl/lvgl.h>
+
+#include <lv_screenshot.h>
+
+#include <cstdio>
 
 namespace tt::app::screenshot {
 
-extern const AppManifest manifest;
+namespace {
 
-class ScreenshotApp final : public App {
+constexpr TickType_t LVGL_LOCK_TIMEOUT = pdMS_TO_TICKS(1000);
 
-    lv_obj_t* modeDropdown = nullptr;
-    lv_obj_t* pathTextArea = nullptr;
-    lv_obj_t* startStopButtonLabel = nullptr;
-    lv_obj_t* timerWrapper = nullptr;
-    lv_obj_t* delayTextArea = nullptr;
-    std::unique_ptr<Timer> updateTimer;
+/** The default path is in the temp folder, so "tt screenshot" can pull and remove it */
+bool getDefaultPath(char* out_path, size_t out_size) {
+    char temp_path[FILE_MAX_PATH_STRING_LENGTH];
+    if (paths_get_temp_path(temp_path, sizeof(temp_path)) != ERROR_NONE) {
+        return false;
+    }
+    if (!directory_exists(temp_path)) {
+        const error_t error = directory_make(temp_path, true);
+        if (error != ERROR_NONE && error != ERROR_ALREADY_EXISTS) {
+            return false;
+        }
+    }
+    const int written = snprintf(out_path, out_size, "%s/screenshot.png", temp_path);
+    return written > 0 && static_cast<size_t>(written) < out_size;
+}
 
-    void createTimerSettingsWidgets(lv_obj_t* parent);
-    void createModeSettingWidgets(lv_obj_t* parent);
-    void createFilePathWidgets(lv_obj_t* parent);
-
-    void updateScreenshotMode();
-
-public:
-
-    ScreenshotApp();
-    ~ScreenshotApp() override;
-
-    void onShow(AppContext& app, lv_obj_t* parent) override;
-    void onStartPressed();
-    void onModeSet();
-    void onTimerTick();
-};
-
-
-/** Returns the app data if the app is active. Note that this could clash if the same app is started twice and a background thread is slow. */
-std::shared_ptr<ScreenshotApp> _Nullable optApp() {
-    auto appContext = getCurrentAppContext();
-    if (appContext != nullptr && appContext->getManifest().appId == manifest.appId) {
-        return std::static_pointer_cast<ScreenshotApp>(appContext->getApp());
-    } else {
+/**
+ * Draws the screen into memory that isn't managed by LVGL, so it stays valid without the LVGL lock.
+ * Requires the LVGL lock.
+ * @return the memory of the image, or null when it fails. Release it with memory_free().
+ */
+void* takeSnapshot(lv_draw_buf_t* snapshot) {
+    auto* screen = lv_screen_active();
+    // LVGL can run without a display
+    if (screen == nullptr) {
         return nullptr;
     }
+    lv_obj_update_layout(screen);
+    const uint32_t width = lv_obj_get_width(screen);
+    const uint32_t height = lv_obj_get_height(screen);
+    // LVGL aligns the start of the buffer, and the allocator can require a multiple of the alignment
+    const uint32_t size = LV_ROUND_UP(lv_draw_buf_width_to_stride(width, LV_COLOR_FORMAT_RGB888) * height, LV_DRAW_BUF_ALIGN);
+    const MemoryPolicy policy = { .required = 0, .desired = MEMORY_CAPABILITY_EXTERNAL, .alignment = LV_DRAW_BUF_ALIGN };
+    void* data = memory_alloc_with_policy(size, &policy);
+    if (data != nullptr &&
+        (lv_draw_buf_init(snapshot, width, height, LV_COLOR_FORMAT_RGB888, LV_STRIDE_AUTO, data, size) != LV_RESULT_OK ||
+         lv_snapshot_take_to_draw_buf(screen, LV_COLOR_FORMAT_RGB888, snapshot) != LV_RESULT_OK)) {
+        memory_free(data);
+        data = nullptr;
+    }
+    return data;
 }
 
-static void onStartPressedCallback(TT_UNUSED lv_event_t* event) {
-    auto app = optApp();
-    if (app != nullptr) {
-        app->onStartPressed();
+int32_t main(int argc, char* argv[]) {
+    if (argc > 2 || (argc == 2 && argv[1][0] != '/')) {
+        printf("usage: screenshot [absolute path of the .png file]\n");
+        return 1;
     }
+
+    char path[FILE_MAX_PATH_STRING_LENGTH];
+    if (argc == 2) {
+        snprintf(path, sizeof(path), "%s", argv[1]);
+    } else if (!getDefaultPath(path, sizeof(path))) {
+        printf("screenshot: no storage available\n");
+        return 1;
+    }
+
+    if (!lvgl_try_lock(LVGL_LOCK_TIMEOUT)) {
+        printf("screenshot: the display is busy\n");
+        return 1;
+    }
+    lv_draw_buf_t snapshot {};
+    void* data = takeSnapshot(&snapshot);
+    lvgl_unlock();
+    if (data == nullptr) {
+        printf("screenshot: failed to draw the screen\n");
+        return 1;
+    }
+
+    const bool success = lv_screenshot_save(&snapshot, LV_100ASK_SCREENSHOT_SV_PNG, path);
+    memory_free(data);
+
+    if (!success) {
+        printf("screenshot: failed to save %s\n", path);
+        return 1;
+    }
+    printf("%s\n", path);
+    return 0;
 }
-
-static void onModeSetCallback(TT_UNUSED lv_event_t* event) {
-    auto app = optApp();
-    if (app != nullptr) {
-        app->onModeSet();
-    }
-}
-
-ScreenshotApp::ScreenshotApp() {
-    updateTimer = std::make_unique<Timer>(Timer::Type::Periodic, [this]() {
-        onTimerTick();
-    });
-}
-
-ScreenshotApp::~ScreenshotApp() {
-    if (updateTimer->isRunning()) {
-        updateTimer->stop();
-    }
-}
-
-void ScreenshotApp::onTimerTick() {
-    auto lock = lvgl::getSyncLock()->asScopedLock();
-    if (lock.lock(lvgl::defaultLockTime)) {
-        updateScreenshotMode();
-    }
-}
-
-void ScreenshotApp::onModeSet() {
-    updateScreenshotMode();
-}
-
-void ScreenshotApp::onStartPressed() {
-    auto service = service::screenshot::optScreenshotService();
-    if (service == nullptr) {
-        TT_LOG_E(TAG, "Service not found/running");
-        return;
-    }
-
-    if (service->isTaskStarted()) {
-        TT_LOG_I(TAG, "Stop screenshot");
-        service->stop();
-    } else {
-        uint32_t selected = lv_dropdown_get_selected(modeDropdown);
-        const char* path = lv_textarea_get_text(pathTextArea);
-        if (selected == 0) {
-            TT_LOG_I(TAG, "Start timed screenshots");
-            const char* delay_text = lv_textarea_get_text(delayTextArea);
-            int delay = atoi(delay_text);
-            if (delay > 0) {
-                service->startTimed(path, delay, 1);
-            } else {
-                TT_LOG_W(TAG, "Ignored screenshot start because delay was 0");
-            }
-        } else {
-            TT_LOG_I(TAG, "Start app screenshots");
-            service->startApps(path);
-        }
-    }
-
-    updateScreenshotMode();
-}
-
-void ScreenshotApp::updateScreenshotMode() {
-    auto service = service::screenshot::optScreenshotService();
-    if (service == nullptr) {
-        TT_LOG_E(TAG, "Service not found/running");
-        return;
-    }
-
-    lv_obj_t* label = startStopButtonLabel;
-    if (service->isTaskStarted()) {
-        lv_label_set_text(label, "Stop");
-    } else {
-        lv_label_set_text(label, "Start");
-    }
-
-    uint32_t selected = lv_dropdown_get_selected(modeDropdown);
-    if (selected == 0) { // Timer
-        lv_obj_remove_flag(timerWrapper, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        lv_obj_add_flag(timerWrapper, LV_OBJ_FLAG_HIDDEN);
-    }
-}
-
-
-void ScreenshotApp::createModeSettingWidgets(lv_obj_t* parent) {
-    auto service = service::screenshot::optScreenshotService();
-    if (service == nullptr) {
-        TT_LOG_E(TAG, "Service not found/running");
-        return;
-    }
-
-    auto* mode_wrapper = lv_obj_create(parent);
-    lv_obj_set_size(mode_wrapper, LV_PCT(100), LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_all(mode_wrapper, 0, 0);
-    lv_obj_set_style_border_width(mode_wrapper, 0, 0);
-
-    auto* mode_label = lv_label_create(mode_wrapper);
-    lv_label_set_text(mode_label, "Mode:");
-    lv_obj_align(mode_label, LV_ALIGN_LEFT_MID, 0, 0);
-
-    modeDropdown = lv_dropdown_create(mode_wrapper);
-    lv_dropdown_set_options(modeDropdown, "Timer\nApp start");
-    lv_obj_align_to(modeDropdown, mode_label, LV_ALIGN_OUT_RIGHT_MID, 8, 0);
-    lv_obj_set_style_border_color(modeDropdown, lv_color_hex(0xFAFAFA), LV_PART_MAIN);
-    lv_obj_set_style_border_width(modeDropdown, 1, LV_PART_MAIN);
-    lv_obj_add_event_cb(modeDropdown, onModeSetCallback, LV_EVENT_VALUE_CHANGED, nullptr);
-    service::screenshot::Mode mode = service->getMode();
-    if (mode == service::screenshot::Mode::Apps) {
-        lv_dropdown_set_selected(modeDropdown, 1);
-    }
-
-    auto* button = lv_button_create(mode_wrapper);
-    lv_obj_align(button, LV_ALIGN_RIGHT_MID, 0, 0);
-    lv_obj_add_event_cb(button, &onStartPressedCallback, LV_EVENT_SHORT_CLICKED, nullptr);
-    startStopButtonLabel = lv_label_create(button);
-    lv_obj_align(startStopButtonLabel, LV_ALIGN_CENTER, 0, 0);
-}
-
-void ScreenshotApp::createFilePathWidgets(lv_obj_t* parent) {
-    auto* path_wrapper = lv_obj_create(parent);
-    lv_obj_set_size(path_wrapper, LV_PCT(100), LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_all(path_wrapper, 0, 0);
-    lv_obj_set_style_border_width(path_wrapper, 0, 0);
-    lv_obj_set_flex_flow(path_wrapper, LV_FLEX_FLOW_ROW);
-
-    auto* label_wrapper = lv_obj_create(path_wrapper);
-    lv_obj_set_style_border_width(label_wrapper, 0, 0);
-    lv_obj_set_style_pad_all(label_wrapper, 0, 0);
-    lv_obj_set_size(label_wrapper, 44, 36);
-    auto* path_label = lv_label_create(label_wrapper);
-    lv_label_set_text(path_label, "Path:");
-    lv_obj_align(path_label, LV_ALIGN_LEFT_MID, 0, 0);
-
-    pathTextArea = lv_textarea_create(path_wrapper);
-    lv_textarea_set_one_line(pathTextArea, true);
-    lv_obj_set_flex_grow(pathTextArea, 1);
-    if (kernel::getPlatform() == kernel::PlatformEsp) {
-        auto sdcard_devices = tt::hal::findDevices<tt::hal::sdcard::SdCardDevice>(tt::hal::Device::Type::SdCard);
-        if (sdcard_devices.size() > 1) {
-            TT_LOG_W(TAG, "Found multiple SD card devices - picking first");
-        }
-        if (!sdcard_devices.empty() && sdcard_devices.front()->isMounted()) {
-            std::string lvgl_mount_path = lvgl::PATH_PREFIX + sdcard_devices.front()->getMountPath();
-            lv_textarea_set_text(pathTextArea, lvgl_mount_path.c_str());
-        } else {
-            lv_textarea_set_text(pathTextArea, "Error: no SD card");
-        }
-    } else { // PC
-        lv_textarea_set_text(pathTextArea, lvgl::PATH_PREFIX);
-    }
-}
-
-void ScreenshotApp::createTimerSettingsWidgets(lv_obj_t* parent) {
-    timerWrapper = lv_obj_create(parent);
-    lv_obj_set_size(timerWrapper, LV_PCT(100), LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_all(timerWrapper, 0, 0);
-    lv_obj_set_style_border_width(timerWrapper, 0, 0);
-
-    auto* delay_wrapper = lv_obj_create(timerWrapper);
-    lv_obj_set_size(delay_wrapper, LV_PCT(100), LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_all(delay_wrapper, 0, 0);
-    lv_obj_set_style_border_width(delay_wrapper, 0, 0);
-    lv_obj_set_flex_flow(delay_wrapper, LV_FLEX_FLOW_ROW);
-
-    auto* delay_label_wrapper = lv_obj_create(delay_wrapper);
-    lv_obj_set_style_border_width(delay_label_wrapper, 0, 0);
-    lv_obj_set_style_pad_all(delay_label_wrapper, 0, 0);
-    lv_obj_set_size(delay_label_wrapper, 44, 36);
-    auto* delay_label = lv_label_create(delay_label_wrapper);
-    lv_label_set_text(delay_label, "Delay:");
-    lv_obj_align(delay_label, LV_ALIGN_LEFT_MID, 0, 0);
-
-    delayTextArea = lv_textarea_create(delay_wrapper);
-    lv_textarea_set_one_line(delayTextArea, true);
-    lv_textarea_set_accepted_chars(delayTextArea, "0123456789");
-    lv_textarea_set_text(delayTextArea, "10");
-    lv_obj_set_flex_grow(delayTextArea, 1);
-
-    auto* delay_unit_label_wrapper = lv_obj_create(delay_wrapper);
-    lv_obj_set_style_border_width(delay_unit_label_wrapper, 0, 0);
-    lv_obj_set_style_pad_all(delay_unit_label_wrapper, 0, 0);
-    lv_obj_set_size(delay_unit_label_wrapper, LV_SIZE_CONTENT, 36);
-    auto* delay_unit_label = lv_label_create(delay_unit_label_wrapper);
-    lv_obj_align(delay_unit_label, LV_ALIGN_LEFT_MID, 0, 0);
-    lv_label_set_text(delay_unit_label, "seconds");
-}
-
-void ScreenshotApp::onShow(AppContext& appContext, lv_obj_t* parent) {
-    if (updateTimer->isRunning()) {
-        updateTimer->stop();
-    }
-
-    lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
-
-    auto* toolbar = lvgl::toolbar_create(parent, appContext);
-    lv_obj_align(toolbar, LV_ALIGN_TOP_MID, 0, 0);
-
-    auto* wrapper = lv_obj_create(parent);
-    lv_obj_set_width(wrapper, LV_PCT(100));
-    lv_obj_set_flex_grow(wrapper, 1);
-    lv_obj_set_style_border_width(wrapper, 0, 0);
-    lv_obj_set_flex_flow(wrapper, LV_FLEX_FLOW_COLUMN);
-
-    createModeSettingWidgets(wrapper);
-    createFilePathWidgets(wrapper);
-    createTimerSettingsWidgets(wrapper);
-
-    updateScreenshotMode();
-
-    if (!updateTimer->isRunning()) {
-        updateTimer->start(500 / portTICK_PERIOD_MS);
-    }
-}
-
-extern const AppManifest manifest = {
-    .appId = "Screenshot",
-    .appName = "Screenshot",
-    .appIcon = LV_SYMBOL_IMAGE,
-    .appCategory = Category::System,
-    .createApp = create<ScreenshotApp>
-};
 
 } // namespace
+
+extern const ::AppManifest manifest = {
+    .id = "screenshot",
+    .name = "screenshot",
+    .category = APP_CATEGORY_SYSTEM,
+    .location = { .type = APP_LOCATION_MEMORY, .location = reinterpret_cast<void*>(main) },
+    .flags = APP_MANIFEST_FLAG_HEADLESS,
+    // Stack size is LVGL stack size (9 kB) plus 1 kB.
+    .stack = { .depth = 10240, .desired_memory_capability = 0 },
+};
+
+} // namespace tt::app::screenshot
 
 #endif

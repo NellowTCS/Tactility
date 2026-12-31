@@ -1,14 +1,14 @@
-#include <Tactility/Tactility.h>
-#include <Tactility/lvgl/Statusbar.h>
+#include <lvgl/widgets/statusbar.h>
 #include <Tactility/service/ServiceContext.h>
 #include <Tactility/service/ServiceManifest.h>
-#include <Tactility/service/ServicePaths.h>
 #include <Tactility/service/memorychecker/MemoryCheckerService.h>
+
+#include <lvgl/icons/statusbar.h>
+#include <tactility/log.h>
 
 namespace tt::service::memorychecker {
 
-constexpr const char* TAG = "MemoryChecker";
-constexpr TickType_t TIMER_UPDATE_INTERVAL = 1000U / portTICK_PERIOD_MS;
+constexpr auto* TAG = "MemoryChecker";
 
 // Total memory (in bytes) that should be free before warnings occur
 constexpr auto TOTAL_FREE_THRESHOLD = 10'000;
@@ -37,13 +37,13 @@ static bool isMemoryLow() {
     bool memory_low = false;
     const auto total_free = getInternalFree();
     if (total_free < TOTAL_FREE_THRESHOLD) {
-        TT_LOG_W(TAG, "Internal memory low: %zu bytes", total_free);
+        LOG_W(TAG, "Internal memory low: %d bytes", (int)total_free);
         memory_low = true;
     }
 
     const auto largest_block = getInternalLargestFreeBlock();
     if (largest_block < LARGEST_FREE_BLOCK_THRESHOLD) {
-        TT_LOG_W(TAG, "Largest free internal memory block is %zu bytes", largest_block);
+        LOG_W(TAG, "Largest free internal memory block is %d bytes", (int)largest_block);
         memory_low = true;
     }
 
@@ -54,12 +54,10 @@ bool MemoryCheckerService::onStart(ServiceContext& service) {
     auto lock = mutex.asScopedLock();
     lock.lock();
 
-    auto icon_path = std::string("A:") + service.getPaths()->getAssetsPath("memory_alert.png");
-    statusbarIconId = lvgl::statusbar_icon_add(icon_path, false);
-    lvgl::statusbar_icon_set_visibility(statusbarIconId, false);
+    statusbarIconId = lvgl_statusbar_icon_add(LVGL_ICON_STATUSBAR_MEMORY, false);
+    lvgl_statusbar_icon_set_visibility(statusbarIconId, false);
 
-    timer.setThreadPriority(Thread::Priority::Lower);
-    timer.start(TIMER_UPDATE_INTERVAL);
+    timer.start();
 
     return true;
 }
@@ -71,7 +69,7 @@ void MemoryCheckerService::onStop(ServiceContext& service) {
     auto lock = mutex.asScopedLock();
     lock.lock();
 
-    lvgl::statusbar_icon_remove(statusbarIconId);
+    lvgl_statusbar_icon_remove(statusbarIconId);
 }
 
 void MemoryCheckerService::onTimerUpdate() {
@@ -81,12 +79,12 @@ void MemoryCheckerService::onTimerUpdate() {
     bool memory_low = isMemoryLow();
     if (memory_low != memoryLow) {
         memoryLow = memory_low;
-        lvgl::statusbar_icon_set_visibility(statusbarIconId, memory_low);
+        lvgl_statusbar_icon_set_visibility(statusbarIconId, memory_low);
     }
 }
 
 extern const ServiceManifest manifest = {
-    .id = "MemoryChecker",
+    .id = "tactility.memorychecker",
     .createService = create<MemoryCheckerService>
 };
 

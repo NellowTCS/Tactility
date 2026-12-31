@@ -1,85 +1,98 @@
-#include "Tactility/app/fileselection/State.h"
-
 #include <Tactility/file/File.h>
-#include "Tactility/hal/sdcard/SdCardDevice.h"
-#include <Tactility/Log.h>
-#include <Tactility/MountPoints.h>
-#include <Tactility/kernel/Kernel.h>
 
-#include <cstring>
+#include <tactility/log.h>
+#include <tactility/paths.h>
+
+#include <Tactility/StringUtils.h>
+
+#include <algorithm>
+#include <dirent.h>
 #include <unistd.h>
 #include <vector>
-#include <dirent.h>
+
+// Included last, as it makes std:: resolve to tt::std
+#include "Tactility/app/fileselection/State.h"
 
 namespace tt::app::fileselection {
 
-constexpr auto* TAG = "FileSelection";
+namespace {
 
-State::State() {
-    if (kernel::getPlatform() == kernel::PlatformSimulator) {
-        char cwd[PATH_MAX];
-        if (getcwd(cwd, sizeof(cwd)) != nullptr) {
-            setEntriesForPath(cwd);
-        } else {
-            TT_LOG_E(TAG, "Failed to get current work directory files");
-            setEntriesForPath("/");
+/** Resolves a path against the working directory, without "." and ".." segments */
+::std::string toAbsolutePath(const ::std::string& path) {
+    char working_directory[FILE_MAX_PATH_STRING_LENGTH];
+    const ::std::string base = getcwd(working_directory, sizeof(working_directory)) != nullptr ? working_directory : "/";
+    const ::std::string joined = base + "/" + path;
+    ::std::string result;
+    size_t start = 0;
+    while (start < joined.size()) {
+        size_t end = joined.find('/', start);
+        if (end == ::std::string::npos) {
+            end = joined.size();
+        }
+        const auto segment = joined.substr(start, end - start);
+        if (segment == "..") {
+            result.erase(result.empty() ? 0 : result.find_last_of('/'));
+        } else if (!segment.empty() && segment != ".") {
+            result += "/" + segment;
+        }
+        start = end + 1;
+    }
+    return result.empty() ? "/" : result;
+}
+
+}
+
+State::State(Options options) : options(::std::move(options)) {
+    // The view falls back to the root when the directory can't be read
+    if (!this->options.initialPath.empty()) {
+        current_path = this->options.initialPath;
+        if (current_path.front() != '/') {
+            current_path = toAbsolutePath(current_path);
         }
     } else {
-        setEntriesForPath("/");
+        char data_root[FILE_MAX_PATH_STRING_LENGTH];
+        current_path = paths_get_root_path(data_root, sizeof(data_root)) == ERROR_NONE ? data_root : "/";
     }
-}
-
-std::string State::getSelectedChildPath() const {
-    return file::getChildPath(current_path, selected_child_entry);
-}
-
-bool State::setEntriesForPath(const std::string& path) {
-    TT_LOG_I(TAG, "Changing path: %s -> %s", current_path.c_str(), path.c_str());
-
-    /**
-     * ESP32 does not have a root directory, so we have to create it manually.
-     * We'll add the NVS Flash partitions and the binding for the sdcard.
-     */
-    bool show_custom_root = (kernel::getPlatform() == kernel::PlatformEsp) && (path == "/");
-    if (show_custom_root) {
-        TT_LOG_I(TAG, "Setting custom root");
-        dir_entries = file::getMountPoints();
-        current_path = path;
-        selected_child_entry = "";
-        return true;
-    } else {
-        dir_entries.clear();
-        int count = file::scandir(path, dir_entries, &file::direntFilterDotEntries, file::direntSortAlphaAndType);
-        if (count >= 0) {
-            TT_LOG_I(TAG, "%s has %u entries", path.c_str(), count);
-            current_path = path;
-            selected_child_entry = "";
-            return true;
-        } else {
-            TT_LOG_E(TAG, "Failed to fetch entries for %s", path.c_str());
-            return false;
+    for (const auto& extension : this->options.extensions) {
+        auto text = ::std::string_view(extension);
+        if (!text.empty() && text[0] == '.') {
+            text.remove_prefix(1);
         }
+        extensions.push_back(toExt(string::lowercase(::std::string(text))));
     }
+    // The extensions are kept in external RAM, and the initial path isn't needed anymore
+    this->options.extensions = {};
+    this->options.initialPath = {};
 }
 
-bool State::setEntriesForChildPath(const std::string& childPath) {
-    auto path = file::getChildPath(current_path, childPath);
-    TT_LOG_I(TAG, "Navigating from %s to %s", current_path.c_str(), path.c_str());
-    return setEntriesForPath(path);
-}
-
-bool State::getDirent(uint32_t index, dirent& dirent) {
-    auto lock = mutex.asScopedLock();
-    if (!lock.lock(50 / portTICK_PERIOD_MS)) {
+bool State::isSelectableFile(const ::std::string& path) const {
+    if (!options.allowFiles) {
         return false;
     }
-
-    if (index < dir_entries.size()) {
-        dirent = dir_entries[index];
+    if (extensions.empty()) {
         return true;
-    } else {
+    }
+    auto name_start = path.find_last_of('/');
+    auto dot = path.find_last_of('.');
+    if (dot == ::std::string::npos || (name_start != ::std::string::npos && dot < name_start)) {
         return false;
     }
+    auto extension = string::lowercase(path.substr(dot + 1));
+    return indexOf(extensions, extension) >= 0;
+}
+
+bool State::toggleSelectedPath(const ::std::string& path) {
+    bool selected = false;
+    mutex.withLock([&] {
+        const auto index = indexOf(selected_paths, path);
+        if (index >= 0) {
+            selected_paths.erase(selected_paths.begin() + index);
+        } else {
+            selected_paths.push_back(toExt(path));
+            selected = true;
+        }
+    });
+    return selected;
 }
 
 }

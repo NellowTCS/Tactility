@@ -1,175 +1,477 @@
-#include <Tactility/Tactility.h>
+#include <app/event.h>
+#include <app/location.h>
+#include <app/manager.h>
+#include <app/manifest.h>
+#include <app/scheduler.h>
+#include <app/start.h>
 
-#include <Tactility/app/AppContext.h>
-#include <Tactility/app/AppPaths.h>
-#include <Tactility/app/AppRegistration.h>
-#include <Tactility/hal/power/PowerDevice.h>
-#include <Tactility/lvgl/Lvgl.h>
-#include <Tactility/service/loader/Loader.h>
+#include <atomic>
+#include <cstring>
+#include <new>
+#include <string>
+#include <vector>
+
+#include <lvgl/lvgl.h>
+#include <lvgl/theme.h>
+
+#include <lvgl_window_manager/system_bars.h>
+#include <lvgl_window_manager/window_manager.h>
+
+#include <tactility/check.h>
+#include <tactility/file_ops.h>
+#include <tactility/log.h>
+#include <tactility/memory.h>
+#include <tactility/safe_mode.h>
+#include <tactility/time.h>
+
+#include <Tactility/app/TileGrid.h>
+#include <Tactility/i18n/AppNames.h>
+#include <Tactility/app/launcher/FirmwareUpdateResult.h>
+#include <Tactility/app/launcher/LauncherMode.h>
+#include <Tactility/app/setup/Setup.h>
+#ifdef CONFIG_TT_TOUCH_CALIBRATION_REQUIRED
+#include <Tactility/app/touchcalibration/TouchCalibration.h>
+#include <Tactility/settings/TouchCalibrationSettings.h>
+#endif
 #include <Tactility/settings/BootSettings.h>
-
-#include <lvgl.h>
+#include <Tactility/Tactility.h>
 
 namespace tt::app::launcher {
 
 constexpr auto* TAG = "Launcher";
 
-static int getButtonSize(hal::UiScale scale) {
-    if (scale == hal::UiScale::Smallest) {
-        return 40;
-    } else {
-        return 64;
+namespace {
+
+void collectItems(lv_obj_t* grid, void* userData);
+void onTilesCleared(lv_obj_t* grid, void* userData);
+void onAppClicked(lv_obj_t* grid, const LvglTileGridItem* item, void* userData);
+void onAppLongPressed(lv_obj_t* grid, const LvglTileGridItem* item, void* userData);
+void onAppKey(lv_obj_t* grid, const LvglTileGridItem* item, uint32_t key, void* userData);
+
+enum class Mode {
+    Apps,
+    Settings,
+};
+
+const LauncherMode& getLauncherMode(Mode mode) {
+    return mode == Mode::Settings ? SETTINGS_MODE : APPS_MODE;
+}
+
+Mode getOtherMode(Mode mode) {
+    return mode == Mode::Settings ? Mode::Apps : Mode::Settings;
+}
+
+struct Context {
+    uint32_t appInstanceId = 0;
+    Mode mode = Mode::Apps;
+    // Set while the widgets exist, accessed with the LVGL lock held
+    bool widgetsExist = false;
+    // Set by the package listener, handled by appMain
+    TaskEventGroup* eventGroup = nullptr;
+    uint32_t packagesChangedBit = 0;
+    std::atomic<bool> packagesChanged { false };
+    // Set when the settings are shown before their icons are loaded
+    std::atomic<bool> settingsIconsRequested { false };
+    /** Set while the widgets exist, accessed with the LVGL lock held */
+    lv_obj_t* grid = nullptr;
+    /** The page of the grid, kept while there are no widgets */
+    uint32_t page = 0;
+};
+
+void collectItems(lv_obj_t* grid, void* userData) {
+    auto* ctx = static_cast<Context*>(userData);
+    // The theme changed since the icons were rasterized, or the locale since the app names were read: the file operations
+    // task loads them again, then the grid is rebuilt
+    const bool appIconsOutdated = !areAppIconsCurrent() || !i18n::areAppNamesCurrent();
+    const bool settingsIconsOutdated = areSettingsIconsLoaded() && !areSettingsIconsCurrent();
+    if (appIconsOutdated || settingsIconsOutdated) {
+        // Only set, never cleared: a package change from the listener can arrive at the same time
+        if (appIconsOutdated) ctx->packagesChanged = true;
+        if (settingsIconsOutdated) ctx->settingsIconsRequested = true;
+        task_event_group_signal(ctx->eventGroup, ctx->packagesChangedBit);
+    }
+    addTileGridItems(grid, getLauncherMode(ctx->mode).collect());
+}
+
+// The tiles that showed replaced icon images are gone
+void onTilesCleared(lv_obj_t*, void*) {
+    releaseRetiredAppIcons();
+    releaseRetiredSettingsIcons();
+}
+
+// Runs on the thread that installs or removes the package
+void onPackagesChanged(void* userData) {
+    auto* ctx = static_cast<Context*>(userData);
+    ctx->packagesChanged = true;
+    task_event_group_signal(ctx->eventGroup, ctx->packagesChangedBit);
+}
+
+// Not in the context of the app: a queued start still runs after the app has closed
+std::atomic<bool> isStartQueued = false;
+/** When the last app started, or 0 when the launcher was shown again since then */
+std::atomic<size_t> appStartMillis = 0;
+// An app needs some time to show its window, and the launcher can still be tapped until then
+constexpr size_t APP_WINDOW_TIMEOUT_MS = 1000;
+
+struct StartAppJob {
+    std::string appId;
+};
+
+// Starting an app can load it from a file, so it runs on the file operations task, which frees the job
+void startApp(void* context) {
+    auto* job = static_cast<StartAppJob*>(context);
+    uint32_t instance_id = 0;
+    AppStartContext start_context;
+    if (app_start_context_from_id(job->appId.c_str(), &start_context) == ERROR_NONE) {
+        if (app_start_with_context(&start_context, &instance_id) == ERROR_NONE) {
+            appStartMillis = get_millis();
+        }
+    }
+    delete job;
+    isStartQueued = false;
+}
+
+void onAppClicked(lv_obj_t*, const LvglTileGridItem* item, void*) {
+    const size_t startMillis = appStartMillis;
+    if (isStartQueued || (startMillis != 0 && get_millis() - startMillis < APP_WINDOW_TIMEOUT_MS)) {
+        return;
+    }
+    isStartQueued = true;
+    auto* job = new (::std::nothrow) StartAppJob { item->id };
+    if (job == nullptr || file_ops_queue(startApp, job, nullptr) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to queue starting %s", item->id);
+        delete job;
+        isStartQueued = false;
     }
 }
 
-class LauncherApp final : public App {
+void requestRepopulate(void* context, bool keepSelection) {
+    auto* ctx = static_cast<Context*>(context);
+    lvgl_lock();
+    if (ctx->widgetsExist) {
+        lvgl_tile_grid_request_repopulate(ctx->grid, keepSelection);
+    }
+    lvgl_unlock();
+}
 
-    static lv_obj_t* createAppButton(lv_obj_t* parent, hal::UiScale uiScale, const char* imageFile, const char* appId, int32_t itemMargin, bool isLandscape) {
-        auto button_size = getButtonSize(uiScale);
+void onAppLongPressed(lv_obj_t*, const LvglTileGridItem* item, void* userData) {
+    auto* ctx = static_cast<Context*>(userData);
+    const LauncherMode& mode = getLauncherMode(ctx->mode);
+    if (mode.onLongPressed != nullptr) {
+        mode.onLongPressed({ ctx->appInstanceId, requestRepopulate, ctx }, *item);
+    }
+}
 
-        auto* apps_button = lv_button_create(parent);
-        lv_obj_set_style_pad_all(apps_button, 0, LV_STATE_DEFAULT);
-        if (isLandscape) {
-            lv_obj_set_style_margin_hor(apps_button, itemMargin, LV_STATE_DEFAULT);
-        } else {
-            lv_obj_set_style_margin_ver(apps_button, itemMargin, LV_STATE_DEFAULT);
+void onAppKey(lv_obj_t* grid, const LvglTileGridItem* item, uint32_t key, void* userData) {
+    auto* ctx = static_cast<Context*>(userData);
+    const LauncherMode& mode = getLauncherMode(ctx->mode);
+    if (mode.onKey != nullptr) {
+        mode.onKey({ ctx->appInstanceId, requestRepopulate, ctx }, grid, *item, key);
+    }
+}
+
+// The monochrome theme's primary color is black, also on a black background
+LvglTileGridIconColor getIconColor(const LauncherMode& mode) {
+    return lvgl_theme_is_mono() ? LVGL_TILE_GRID_ICON_COLOR_DEFAULT : mode.iconColor;
+}
+
+void applyMode(Context* ctx) {
+    const auto& mode = getLauncherMode(ctx->mode);
+    lvgl_tile_grid_set_style(ctx->grid, mode.tileStyle);
+    lvgl_tile_grid_set_icon_color(ctx->grid, getIconColor(mode));
+}
+
+void onModeButtonPressed(void* userData) {
+    auto* ctx = static_cast<Context*>(userData);
+    ctx->mode = getOtherMode(ctx->mode);
+    if (ctx->mode == Mode::Settings && !areSettingsIconsCurrent()) {
+        ctx->settingsIconsRequested = true;
+        task_event_group_signal(ctx->eventGroup, ctx->packagesChangedBit);
+    }
+    applyMode(ctx);
+    lvgl_tile_grid_show_first_page(ctx->grid);
+    ctx->page = 0;
+    lvgl_tile_grid_request_repopulate(ctx->grid, false);
+    system_bars_set_main_action(getLauncherMode(getOtherMode(ctx->mode)).buttonIcon, onModeButtonPressed, ctx);
+}
+
+// Other tasks use the grid with the LVGL lock held, so they must know that it is gone
+void onGridDeleted(lv_event_t* event) {
+    auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
+    ctx->widgetsExist = false;
+    ctx->page = lvgl_tile_grid_get_page(ctx->grid);
+    ctx->grid = nullptr;
+}
+
+void createWidgets(lv_obj_t* parent, Context* ctx) {
+    lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
+
+    const auto& mode = getLauncherMode(ctx->mode);
+    const LvglTileGridConfig config = {
+        .style = mode.tileStyle,
+        .icon_color = getIconColor(mode),
+        .swipe_navigation = true,
+        .callbacks = {
+            .collect = collectItems,
+            .on_clicked = onAppClicked,
+            .on_long_pressed = onAppLongPressed,
+            .on_key = onAppKey,
+            .resolve_image = nullptr,
+            .resolve_icon = nullptr,
+            .on_page_changed = nullptr,
+            .on_tiles_cleared = onTilesCleared,
+            .user_data = ctx,
+        },
+        .paging = getSystemBarsPaging(),
+        .page = ctx->page,
+    };
+    ctx->grid = lvgl_tile_grid_create(parent, &config);
+    if (ctx->grid == nullptr) {
+        LOG_E(TAG, "Failed to create the grid");
+        return;
+    }
+    lv_obj_add_event_cb(parent, onGridDeleted, LV_EVENT_DELETE, ctx);
+    system_bars_set_main_action(getLauncherMode(getOtherMode(ctx->mode)).buttonIcon, onModeButtonPressed, ctx);
+    ctx->widgetsExist = true;
+    appStartMillis = 0;
+}
+
+#ifdef CONFIG_TT_TOUCH_CALIBRATION_REQUIRED
+// Reads the settings file, so it runs on the file operations task
+bool isTouchCalibrated() {
+    settings::touch::TouchCalibrationSettings calibration;
+    return settings::touch::load(calibration) && calibration.enabled && settings::touch::isValid(calibration);
+}
+#endif
+
+struct AutoStartJob {
+    uint32_t launcherInstanceId;
+    // The touch calibration finished since the launcher started
+    bool touchCalibrated;
+};
+
+// Reads settings files, so it runs on the file operations task, which frees the job.
+// The job is not in the context of the app: queued work still runs after the app has closed.
+void runAutoStart(void* context) {
+    [[maybe_unused]] const auto job = *static_cast<AutoStartJob*>(context);
+    delete static_cast<AutoStartJob*>(context);
+
+    enum class Target { None, App, Setup };
+    Target target = Target::None;
+    settings::BootSettings boot_properties;
+    AppStartContext context_to_start;
+    if (safe_mode_is_active()) {
+        LOG_I(TAG, "Safe mode: no auto-start");
+        if (!setup::isCompleted()) {
+            target = Target::Setup;
         }
-
-        lv_obj_set_style_shadow_width(apps_button, 0, LV_STATE_DEFAULT);
-        lv_obj_set_style_bg_opa(apps_button, 0, LV_STATE_DEFAULT);
-
-        // create the image first
-        auto* button_image = lv_image_create(apps_button);
-        lv_image_set_src(button_image, imageFile);
-
-        // Recolor handling:
-        // For color builds use theme primary color
-        // For 1-bit/monochrome builds force a visible color (black)
-        #if LV_COLOR_DEPTH == 1
-        // Try forcing black recolor on monochrome builds
-        lv_obj_set_style_image_recolor(button_image, lv_color_black(), LV_STATE_DEFAULT);
-        lv_obj_set_style_image_recolor_opa(button_image, LV_OPA_COVER, LV_STATE_DEFAULT);
-        #else
-        lv_obj_set_style_image_recolor(button_image, lv_theme_get_color_primary(parent), LV_STATE_DEFAULT);
-        lv_obj_set_style_image_recolor_opa(button_image, LV_OPA_COVER, LV_STATE_DEFAULT);
-        #endif
-
-        // Ensure buttons are still tappable when the asset fails to load
-        // Icon images are 40x40, so we get some extra padding too
-        lv_obj_set_size(button_image, button_size, button_size);
-
-        lv_obj_add_event_cb(apps_button, onAppPressed, LV_EVENT_SHORT_CLICKED, (void*)appId);
-
-        return apps_button;
+    } else if (
+        // Auto-start due to built-in requirement
+        strcmp(CONFIG_TT_AUTO_START_APP_ID, "") != 0 &&
+        app_start_context_from_id(CONFIG_TT_AUTO_START_APP_ID, &context_to_start) == ERROR_NONE
+    ) {
+        LOG_I(TAG, "Starting %s", CONFIG_TT_AUTO_START_APP_ID);
+        target = Target::App;
+    } else if (
+        // Auto-start due to user configuration
+        settings::loadBootSettings(boot_properties) &&
+        !boot_properties.autoStartAppId.empty() &&
+        app_start_context_from_id(boot_properties.autoStartAppId.c_str(), &context_to_start) == ERROR_NONE
+    ) {
+        LOG_I(TAG, "Starting %s", boot_properties.autoStartAppId.c_str());
+        target = Target::App;
+    } else if (!setup::isCompleted()) {
+        // No auto-start, consider running system setup
+        target = Target::Setup;
     }
 
-    static bool shouldShowPowerButton() {
-        bool show_power_button = false;
-        hal::findDevices<hal::power::PowerDevice>(hal::Device::Type::Power, [&show_power_button](const auto& device) {
-            if (device->supportsPowerOff()) {
-                show_power_button = true;
-                return false; // stop iterating
-            } else {
-                return true; // continue iterating
+#ifdef CONFIG_TT_TOUCH_CALIBRATION_REQUIRED
+    // The device isn't usable without a calibration, so it runs first. The setup always starts with it, also when
+    // one was saved, so that a calibration that doesn't work can be redone by restarting before the setup is finished.
+    // The launcher runs this again when the calibration ended.
+    if (!job.touchCalibrated && (target == Target::Setup || !isTouchCalibrated())) {
+        LOG_I(TAG, "Starting touch calibration");
+        touchcalibration::start(job.launcherInstanceId);
+        return;
+    }
+#endif
+
+    if (target == Target::App) {
+        uint32_t app_launch_id;
+        app_start_with_context(&context_to_start, &app_launch_id);
+    } else if (target == Target::Setup) {
+        setup::start();
+    }
+}
+
+// Queues the auto start, which needs the launcher's instance id to receive the result of a calibration
+void queueAutoStart(uint32_t launcherInstanceId, bool touchCalibrated) {
+    auto* job = new (::std::nothrow) AutoStartJob { launcherInstanceId, touchCalibrated };
+    if (job == nullptr || file_ops_queue(runAutoStart, job, nullptr) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to queue the auto start");
+        delete job;
+    }
+}
+
+// What a queued icon job loads
+struct IconJob {
+    bool packages;
+    bool settings;
+};
+
+// Reads the icon files, so it runs on the file operations task, which frees the job.
+// The job is not in the context of the app: queued work still runs after the app has closed.
+void loadIcons(void* context) {
+    auto* job = static_cast<IconJob*>(context);
+    if (job->packages) loadPackageIcons(nullptr);
+    if (job->settings) loadSettingsIcons(nullptr);
+    delete job;
+}
+
+// Reads files, so it runs on the file operations task
+void loadLauncherData(void*) {
+    loadFavourites(nullptr);
+    loadPackageIcons(nullptr);
+}
+
+int32_t appMain(int argc, char* argv[]) {
+    uint32_t appInstanceId = app_scheduler_current_app_id();
+
+    TaskEventGroup event_group {};
+    task_event_group_construct(&event_group);
+
+    AppEventSubscription sub {};
+    check(app_event_subscribe(&sub, &event_group) == ERROR_NONE);
+
+    FileOpsSubscription file_ops_sub {};
+    file_ops_tag(&file_ops_sub, "Launcher");
+    check(file_ops_subscribe(&file_ops_sub, &event_group) == ERROR_NONE);
+
+    Context ctx;
+    ctx.appInstanceId = appInstanceId;
+    ctx.eventGroup = &event_group;
+    check(task_event_group_claim_bit(&event_group, &ctx.packagesChangedBit) == ERROR_NONE);
+    check(app_manager_add_package_listener(onPackagesChanged, &ctx) == ERROR_NONE);
+    uint32_t bootCompletedBit = 0;
+    check(task_event_group_claim_bit(&event_group, &bootCompletedBit) == ERROR_NONE);
+    setBootCompletedListener(&event_group, bootCompletedBit);
+
+    WindowId window = 0;
+    bool windowCreated = false;
+    bool iconsReloading = false;
+    bool updateResultShown = false;
+#ifdef CONFIG_TT_TOUCH_CALIBRATION_REQUIRED
+    bool touchCalibrationFinished = false;
+#endif
+
+    // The window is created once the favourites are loaded, so its first render has the final order
+    check(file_ops_queue(loadLauncherData, nullptr, &file_ops_sub) == ERROR_NONE);
+
+    // The launcher is meant to stay resident (it's the home screen) - it only gives up its
+    // thread when app-module's scheduler asks it to (e.g. another new-model app is started).
+    while (true) {
+        task_event_group_wait_any(&event_group, nullptr, portMAX_DELAY);
+
+        if (!windowCreated && file_ops_poll(&file_ops_sub) == ERROR_NONE) {
+            if (window_manager_open(appInstanceId, &event_group, &window, nullptr) != ERROR_NONE) {
+                LOG_E(TAG, "Failed to open the window");
             }
-        });
-        return show_power_button;
-    }
+            windowCreated = true;
+            // The file operations run in order: the favourites are available when auto-start runs
+            queueAutoStart(appInstanceId, false);
+        }
 
-    static void onAppPressed(TT_UNUSED lv_event_t* e) {
-        auto* appId = static_cast<const char*>(lv_event_get_user_data(e));
-        start(appId);
-    }
+        // On top of the window, so it's not buried by it
+        if (windowCreated && !updateResultShown && isBootCompleted()) {
+            updateResultShown = true;
+            showFirmwareUpdateResult(appInstanceId);
+        }
 
-    static void onPowerOffPressed(lv_event_t* e) {
-        auto power = hal::findFirstDevice<hal::power::PowerDevice>(hal::Device::Type::Power);
-        if (power != nullptr && power->supportsPowerOff()) {
-            power->powerOff();
+        if (windowCreated && iconsReloading && file_ops_poll(&file_ops_sub) == ERROR_NONE) {
+            iconsReloading = false;
+            // A buried window has no widgets: it collects the items again when it surfaces
+            // Replaced images are freed by the rebuild, or right away when there are no tiles
+            lvgl_lock();
+            if (ctx.widgetsExist) {
+                lvgl_tile_grid_request_repopulate(ctx.grid, true);
+            } else {
+                releaseRetiredAppIcons();
+                releaseRetiredSettingsIcons();
+            }
+            lvgl_unlock();
+        }
+        if (windowCreated && !iconsReloading) {
+            const bool packages = ctx.packagesChanged.exchange(false);
+            const bool settings = ctx.settingsIconsRequested.exchange(false);
+            if (packages || settings) {
+                auto* job = new (::std::nothrow) IconJob { packages, settings };
+                if (job != nullptr && file_ops_queue(loadIcons, job, &file_ops_sub) == ERROR_NONE) {
+                    iconsReloading = true;
+                } else {
+                    LOG_E(TAG, "Failed to queue loading the icons");
+                    delete job;
+                    // Tried again when the next request arrives
+                    if (packages) ctx.packagesChanged = true;
+                    if (settings) ctx.settingsIconsRequested = true;
+                }
+            }
+        }
+
+        bool shouldClose = false;
+        AppEvent event {};
+        while (app_event_poll(&sub, &event) == ERROR_NONE) {
+            if (event.type == APP_EVENT_CLOSE) {
+                shouldClose = true;
+                break;
+            }
+#ifdef CONFIG_TT_TOUCH_CALIBRATION_REQUIRED
+            // The launcher only starts a child for the touch calibration. The auto start runs again to check the result
+            if (event.type == APP_EVENT_RESULT) {
+                app_manager_stop(event.result.launch_id);
+                // A cancelled or failed calibration starts again. The result is 0 when it was applied
+                touchCalibrationFinished = touchCalibrationFinished || event.result.result == 0;
+                queueAutoStart(appInstanceId, touchCalibrationFinished);
+            }
+#endif
+        }
+        if (shouldClose) break;
+
+        WindowContent content {};
+        if (windowCreated && window_manager_begin(window, &content)) {
+            if (content.is_new) {
+                createWidgets(content.root, &ctx);
+            }
+            window_manager_end(window);
         }
     }
 
-public:
-
-    void onCreate(TT_UNUSED AppContext& app) override {
-        settings::BootSettings boot_properties;
-        if (settings::loadBootSettings(boot_properties) && !boot_properties.autoStartAppId.empty()) {
-            TT_LOG_I(TAG, "Starting %s", boot_properties.autoStartAppId.c_str());
-            start(boot_properties.autoStartAppId);
-        }
+    if (windowCreated) {
+        window_manager_close(window);
     }
-
-    void onShow(TT_UNUSED AppContext& app, lv_obj_t* parent) override {
-        auto* buttons_wrapper = lv_obj_create(parent);
-
-        auto ui_scale = hal::getConfiguration()->uiScale;
-        auto button_size = getButtonSize(ui_scale);
-
-        lv_obj_align(buttons_wrapper, LV_ALIGN_CENTER, 0, 0);
-        // lv_obj_set_style_pad_all(buttons_wrapper, 0, LV_STATE_DEFAULT);
-        lv_obj_set_size(buttons_wrapper, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-        lv_obj_set_style_border_width(buttons_wrapper, 0, LV_STATE_DEFAULT);
-        lv_obj_set_flex_grow(buttons_wrapper, 1);
-
-        // Fix for button selection (problem with UiScale::Small on Cardputer)
-        if (!hal::hasDevice(hal::Device::Type::Touch)) {
-            lv_obj_set_style_pad_all(buttons_wrapper, 6, LV_STATE_DEFAULT);
-        } else {
-            lv_obj_set_style_pad_all(buttons_wrapper, 0, LV_STATE_DEFAULT);
-        }
-
-        const auto* display = lv_obj_get_display(parent);
-        const auto horizontal_px = lv_display_get_horizontal_resolution(display);
-        const auto vertical_px = lv_display_get_vertical_resolution(display);
-        const bool is_landscape_display = horizontal_px >= vertical_px;
-        if (is_landscape_display) {
-            lv_obj_set_flex_flow(buttons_wrapper, LV_FLEX_FLOW_ROW);
-        } else {
-            lv_obj_set_flex_flow(buttons_wrapper, LV_FLEX_FLOW_COLUMN);
-        }
-
-        int32_t margin;
-        if (is_landscape_display) {
-            const int32_t available_width = std::max<int32_t>(0, lv_display_get_horizontal_resolution(display) - (3 * button_size));
-            margin = std::min<int32_t>(available_width / 16, button_size);
-        } else {
-            const int32_t available_height = std::max<int32_t>(0, lv_display_get_vertical_resolution(display) - (3 * button_size));
-            margin = std::min<int32_t>(available_height / 16, button_size);
-        }
-
-        const auto paths = app.getPaths();
-        const auto apps_icon_path = lvgl::PATH_PREFIX + paths->getAssetsPath("icon_apps.png");
-        const auto files_icon_path = lvgl::PATH_PREFIX + paths->getAssetsPath("icon_files.png");
-        const auto settings_icon_path = lvgl::PATH_PREFIX + paths->getAssetsPath("icon_settings.png");
-
-        createAppButton(buttons_wrapper, ui_scale, apps_icon_path.c_str(), "AppList", margin, is_landscape_display);
-        createAppButton(buttons_wrapper, ui_scale, files_icon_path.c_str(), "Files", margin, is_landscape_display);
-        createAppButton(buttons_wrapper, ui_scale, settings_icon_path.c_str(), "Settings", margin, is_landscape_display);
-
-        if (shouldShowPowerButton()) {
-            auto* power_button = lv_btn_create(parent);
-            lv_obj_set_style_pad_all(power_button, 8, 0);
-            lv_obj_align(power_button, LV_ALIGN_BOTTOM_MID, 0, -10);
-            lv_obj_add_event_cb(power_button, onPowerOffPressed, LV_EVENT_SHORT_CLICKED, nullptr);
-            lv_obj_set_style_shadow_width(power_button, 0, LV_STATE_DEFAULT);
-            lv_obj_set_style_bg_opa(power_button, 0, LV_PART_MAIN);
-
-            auto* power_label = lv_label_create(power_button);
-            lv_label_set_text(power_label, LV_SYMBOL_POWER);
-            lv_obj_set_style_text_color(power_label, lv_theme_get_color_primary(parent), LV_STATE_DEFAULT);
-        }
-    }
-};
-
-extern const AppManifest manifest = {
-    .appId = "Launcher",
-    .appName = "Launcher",
-    .appCategory = Category::System,
-    .appFlags = AppManifest::Flags::Hidden,
-    .createApp = create<LauncherApp>
-};
-
-LaunchId start() {
-    return app::start(manifest.appId);
+    // No tile shows an icon image anymore
+    releaseRetiredAppIcons();
+    releaseRetiredSettingsIcons();
+    app_manager_remove_package_listener(onPackagesChanged, &ctx);
+    setBootCompletedListener(nullptr, 0);
+    task_event_group_release_bit(&event_group, bootCompletedBit);
+    task_event_group_release_bit(&event_group, ctx.packagesChangedBit);
+    file_ops_unsubscribe(&file_ops_sub);
+    check(app_event_unsubscribe(&sub) == ERROR_NONE);
+    task_event_group_destruct(&event_group);
+    return 0;
 }
+
+} // namespace
+
+extern const ::AppManifest manifest = {
+    .id = "tactility.launcher",
+    .name = "Launcher",
+    .category = APP_CATEGORY_SYSTEM,
+    .location = { .type = APP_LOCATION_MEMORY, .location = reinterpret_cast<void*>(appMain) },
+    .flags = APP_MANIFEST_FLAG_HIDDEN,
+    // All file operations run on the file operations task, so the stack can be in external RAM
+    .stack = { .depth = 4096, .desired_memory_capability = MEMORY_CAPABILITY_EXTERNAL },
+};
 
 } // namespace

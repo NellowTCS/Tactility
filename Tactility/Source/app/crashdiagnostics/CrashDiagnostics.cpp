@@ -1,140 +1,178 @@
 #ifdef ESP_PLATFORM
 
-#include "Tactility/hal/Device.h"
+#include <Tactility/app/crashdiagnostics/CrashDiagnostics.h>
 
+#include <Tactility/PanicHandler.h>
+#include <Tactility/app/boot/BootScreen.h>
 #include <Tactility/app/crashdiagnostics/QrHelpers.h>
 #include <Tactility/app/crashdiagnostics/QrUrl.h>
-#include <Tactility/app/launcher/Launcher.h>
-#include <Tactility/lvgl/Statusbar.h>
-#include <Tactility/service/loader/Loader.h>
+#include <Tactility/file/File.h>
+#include <Tactility/i18n/Localisation.h>
 
-#include <lvgl.h>
+#include <localisation/tr.h>
 #include <qrcode.h>
+#include <tactility/delay.h>
+#include <tactility/log.h>
+#include <tactility/paths.h>
 
-#define TAG "CrashDiagnostics"
+#if CONFIG_IDF_TARGET_ARCH_XTENSA
+#include <esp_cpu_utils.h>
+#else
+#include <esp_cpu.h>
+#endif
+
+#include <sdkconfig.h>
+
+#include <cstdio>
+#include <memory>
+#include <new>
+#include <string>
+#include <vector>
 
 namespace tt::app::crashdiagnostics {
 
-extern const AppManifest manifest;
+constexpr auto* TAG = "CrashDiagnostics";
 
-void onContinuePressed(TT_UNUSED lv_event_t* event) {
-    stop(manifest.appId);
-    launcher::start();
+namespace {
+
+const char* crashCauseToString(CrashCause cause) {
+    switch (cause) {
+        case CrashCause::Debug: return "Debug";
+        case CrashCause::WatchdogInterrupt: return "Watchdog (interrupt)";
+        case CrashCause::WatchdogTask: return "Watchdog (task)";
+        case CrashCause::Abort: return "Abort";
+        case CrashCause::Fault: return "Fault";
+        case CrashCause::Unknown:
+        default: return "Unknown";
+    }
 }
 
-class CrashDiagnosticsApp : public App {
+std::string formatCrashData(const CrashData& crashData) {
+    std::string text = "Cause: ";
+    text += crashCauseToString(crashData.cause);
+    text += "\nReason: ";
+    text += crashData.reason[0] != '\0' ? crashData.reason : "unknown";
+    text += "\nTask: ";
+    text += crashData.taskName;
+    text += "\n";
 
-public:
+    char number[16];
+    if (crashData.culprit[0] != '\0') {
+        snprintf(number, sizeof(number), "%08lx", static_cast<unsigned long>(crashData.culpritOffset));
+        text += "Culprit: ";
+        text += crashData.culprit;
+        text += " at offset ";
+        text += number;
+        text += "\n";
+    }
 
-    void onShow(AppContext& app, lv_obj_t* parent) override {
-        auto* display = lv_obj_get_display(parent);
-        int32_t parent_height = lv_display_get_vertical_resolution(display) - lvgl::STATUSBAR_HEIGHT;
+    snprintf(number, sizeof(number), "%08lx", static_cast<unsigned long>(crashData.faultAddress));
+    text += "Fault address: ";
+    text += number;
+    text += "\n";
 
-        lv_obj_add_event_cb(parent, onContinuePressed, LV_EVENT_SHORT_CLICKED, nullptr);
-        auto* top_label = lv_label_create(parent);
-        lv_label_set_text(top_label, "Oops! We've crashed ..."); // TODO: Funny messages
-        lv_obj_align(top_label, LV_ALIGN_TOP_MID, 0, 2);
-
-        auto* bottom_label = lv_label_create(parent);
-        if (hal::hasDevice(hal::Device::Type::Touch)) {
-            lv_label_set_text(bottom_label, "Tap screen to continue");
-        } else {
-            lv_label_set_text(bottom_label, "Reboot device to continue");
+    text += "Callstack";
+    text += crashData.callstackCorrupted ? " (corrupted)" : "";
+    text += ":";
+    if (crashData.callstackLength > 0) {
+        text += "\n";
+        for (uint8_t i = 0; i < crashData.callstackLength; i++) {
+#if CONFIG_IDF_TARGET_ARCH_XTENSA
+            uint32_t pc = esp_cpu_process_stack_pc(crashData.callstack[i].pc);
+#else
+            uint32_t pc = crashData.callstack[i].pc; // No processing needed on RISC-V
+#endif
+            snprintf(number, sizeof(number), "%08lx ", static_cast<unsigned long>(pc));
+            text += number;
         }
-        lv_obj_align(bottom_label, LV_ALIGN_BOTTOM_MID, 0, -2);
+    } else {
+        text += " empty\n";
+    }
 
-        std::string url = getUrlFromCrashData();
-        TT_LOG_I(TAG, "%s", url.c_str());
-        size_t url_length = url.length();
+    return text;
+}
 
-        int qr_version;
-        if (!getQrVersionForBinaryDataLength(url_length, qr_version)) {
-            TT_LOG_E(TAG, "QR is too large");
-            stop(manifest.appId);
-            return;
-        }
+// Best-effort: crash.txt is a convenience for offline inspection, not required for the app to work.
+void writeCrashLogFile(const CrashData& crashData) {
+    char root[128];
+    if (paths_get_data_path(root, sizeof(root)) != ERROR_NONE) {
+        LOG_E(TAG, "Failed to resolve data path for crash.txt");
+        return;
+    }
 
-        TT_LOG_I(TAG, "QR version %d (length: %d)", qr_version, url_length);
-        auto qrcodeData = std::make_shared<uint8_t[]>(qrcode_getBufferSize(qr_version));
-        if (qrcodeData == nullptr) {
-            TT_LOG_E(TAG, "Failed to allocate QR buffer");
-            stop();
-            return;
-        }
+    std::string path = std::string(root) + "/crash.txt";
+    if (!file::writeString(path, formatCrashData(crashData))) {
+        LOG_E(TAG, "Failed to write %s", path.c_str());
+    }
+}
 
-        QRCode qrcode;
-        TT_LOG_I(TAG, "QR init text");
-        if (qrcode_initText(&qrcode, qrcodeData.get(), qr_version, ECC_LOW, url.c_str()) != 0) {
-            TT_LOG_E(TAG, "QR init text  failed");
-            stop(manifest.appId);
-            return;
-        }
-
-        TT_LOG_I(TAG, "QR size: %d", qrcode.size);
-
-        // Calculate QR dot size
-        int32_t top_label_height = lv_obj_get_height(top_label) + 2;
-        int32_t bottom_label_height = lv_obj_get_height(bottom_label) + 2;
-        TT_LOG_I(TAG, "Create canvas");
-        int32_t available_height = parent_height - top_label_height - bottom_label_height;
-        int32_t available_width = lv_display_get_horizontal_resolution(display);
-        int32_t smallest_size = std::min(available_height, available_width);
-        int32_t pixel_size;
-        if (qrcode.size * 2 <= smallest_size) {
-            pixel_size = 2;
-        } else if (qrcode.size <= smallest_size) {
-            pixel_size = 1;
-        } else {
-            TT_LOG_E(TAG, "QR code won't fit screen");
-            stop(manifest.appId);
-            return;
-        }
-
-        auto* canvas = lv_canvas_create(parent);
-        lv_obj_set_size(canvas, pixel_size * qrcode.size, pixel_size * qrcode.size);
-        lv_obj_align(canvas, LV_ALIGN_CENTER, 0, 0);
-        lv_canvas_fill_bg(canvas, lv_color_black(), LV_OPA_COVER);
-        lv_obj_set_content_height(canvas, qrcode.size * pixel_size);
-        lv_obj_set_content_width(canvas, qrcode.size * pixel_size);
-
-        TT_LOG_I(TAG, "Create draw buffer");
-        auto* draw_buf = lv_draw_buf_create(pixel_size * qrcode.size, pixel_size * qrcode.size, LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);
-        if (draw_buf == nullptr) {
-            TT_LOG_E(TAG, "Draw buffer alloc");
-            stop(manifest.appId);
-            return;
-        }
-
-        lv_canvas_set_draw_buf(canvas, draw_buf);
-
-        for (uint8_t y = 0; y < qrcode.size; y++) {
-            for (uint8_t x = 0; x < qrcode.size; x++) {
-                bool colored = qrcode_getModule(&qrcode, x, y);
-                auto color = colored ? lv_color_white() : lv_color_black();
-                int32_t pos_x = x * pixel_size;
-                int32_t pos_y = y * pixel_size;
-                for (int px = 0; px < pixel_size; px++) {
-                    for (int py = 0; py < pixel_size; py++) {
-                        lv_canvas_set_px(canvas, pos_x + px, pos_y + py, color, LV_OPA_COVER);
-                    }
-                }
-            }
+void waitForInputOrForever(bool hasInput) {
+    if (hasInput) {
+        boot::waitForInput();
+    } else {
+        // Without input to continue with, the device has to be restarted
+        while (true) {
+            delay_millis(1000);
         }
     }
-};
-
-extern const AppManifest manifest = {
-    .appId = "CrashDiagnostics",
-    .appName = "Crash Diagnostics",
-    .appCategory = Category::System,
-    .appFlags = AppManifest::Flags::Hidden,
-    .createApp = create<CrashDiagnosticsApp>
-};
-
-void start() {
-    app::start(manifest.appId);
 }
 
 } // namespace
+
+void showCrashScreen(boot::BootScreen& screen) {
+    const auto& crash_data = getRtcCrashData();
+    writeCrashLogFile(crash_data);
+
+    std::string prompt = boot::getInputPrompt(boot::bootTr(tr_noop("Press any key to continue")), boot::bootTr(tr_noop("Touch the screen to continue")));
+    const bool has_input = !prompt.empty();
+    if (!has_input) {
+        prompt = boot::bootTr(tr_noop("Restart device"));
+    }
+    // Without a callstack, there's nothing worth reporting through the QR code
+    if (crash_data.callstackLength == 0) {
+        std::vector<std::string> lines = { boot::bootTr(tr_noop("Oops! We've crashed ...")) };
+        if (crash_data.cause != CrashCause::Unknown) {
+            lines.push_back(i18n::format(boot::bootTr(tr_noop("Only the cause is known: {}")), { crashCauseToString(crash_data.cause) }));
+        }
+        lines.push_back(prompt);
+        screen.show({}, lines);
+        waitForInputOrForever(has_input);
+        return;
+    }
+
+    const std::vector<std::string> lines = { boot::bootTr(tr_noop("Oops! We've crashed ...")), prompt };
+
+    // The QR code links to a page that shows the crash details
+    const std::string url = getUrlFromCrashData(crash_data);
+    LOG_I(TAG, "%s", url.c_str());
+    int qr_version;
+    std::unique_ptr<uint8_t[]> qr_buffer;
+    QRCode qr_code;
+    bool has_qr_code = false;
+    if (!getQrVersionForBinaryDataLength(url.length(), qr_version)) {
+        LOG_E(TAG, "QR is too large");
+    } else {
+        qr_buffer.reset(new (std::nothrow) uint8_t[qrcode_getBufferSize(qr_version)]);
+        if (qr_buffer == nullptr) {
+            LOG_E(TAG, "Failed to allocate QR buffer");
+        } else if (qrcode_initText(&qr_code, qr_buffer.get(), qr_version, ECC_LOW, url.c_str()) != 0) {
+            LOG_E(TAG, "QR init text failed");
+        } else {
+            has_qr_code = true;
+        }
+    }
+
+    if (has_qr_code) {
+        screen.showQrCode(qr_code.size, [&qr_code](int x, int y) {
+            return qrcode_getModule(&qr_code, static_cast<uint8_t>(x), static_cast<uint8_t>(y));
+        }, lines);
+    } else {
+        screen.show({}, lines);
+    }
+
+    waitForInputOrForever(has_input);
+}
+
+}
 
 #endif

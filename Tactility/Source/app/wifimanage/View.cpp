@@ -1,26 +1,28 @@
-#include <Tactility/network/HttpdReq.h>
-
-#include <Tactility/app/wifimanage/View.h>
-
-#include <Tactility/Tactility.h>
-#include <Tactility/app/wifimanage/WifiManagePrivate.h>
-
-#include <Tactility/lvgl/Style.h>
-#include <Tactility/lvgl/Toolbar.h>
-
-#include <Tactility/Log.h>
-#include <Tactility/service/wifi/Wifi.h>
-
-#include <format>
+#define L10N_APP "wifimanage"
+#include <Tactility/i18n/AppDomain.h>
+#include <tactility/string/Format.hpp>
 #include <string>
 #include <set>
-#include <Tactility/service/wifi/WifiSettings.h>
+
+#include <Tactility/network/HttpdReq.h>
+#include <Tactility/app/wifimanage/View.h>
+#include <Tactility/app/wifimanage/WifiManagePrivate.h>
+#include <Tactility/lvgl/Style.h>
+#include <Tactility/Tactility.h>
+
+#include <lvgl/widgets/list.h>
+#include <lvgl/widgets/toolbar.h>
+
+#include <tactility/log.h>
+#include <lvgl/lvgl.h>
+#include <lvgl/widgets/card.h>
+#include <lvgl_window_manager/window_manager.h>
+
+#include <wifi/wifi_settings.h>
 
 namespace tt::app::wifimanage {
 
 constexpr auto* TAG = "WifiManageView";
-
-std::shared_ptr<WifiManage> _Nullable optWifiManage();
 
 static uint8_t mapRssiToPercentage(int rssi) {
     auto abs_rssi = std::abs(rssi);
@@ -31,35 +33,14 @@ static uint8_t mapRssiToPercentage(int rssi) {
     }
 
     auto percentage = (float)(90U - abs_rssi) / 60.f * 100.f;
-    return (uint8_t)percentage;
+    return static_cast<uint8_t>(percentage);
 }
 
 static void onEnableSwitchChanged(lv_event_t* event) {
     auto* enable_switch = static_cast<lv_obj_t*>(lv_event_get_target(event));
     bool is_on = lv_obj_has_state(enable_switch, LV_STATE_CHECKED);
-
-    auto wifi = std::static_pointer_cast<WifiManage>(getCurrentApp());
-    auto bindings = wifi->getBindings();
-
-    bindings.onWifiToggled(is_on);
-}
-
-static void onEnableOnBootSwitchChanged(lv_event_t* event) {
-    auto* enable_switch = static_cast<lv_obj_t*>(lv_event_get_target(event));
-    bool is_on = lv_obj_has_state(enable_switch, LV_STATE_CHECKED);
-    // Dispatch it, so file IO doesn't block the UI
-    getMainDispatcher().dispatch([is_on] {
-        service::wifi::settings::setEnableOnBoot(is_on);
-    });
-}
-
-static void onEnableOnBootParentClicked(lv_event_t* event) {
-    auto* enable_switch = static_cast<lv_obj_t*>(lv_event_get_user_data(event));
-    if (lv_obj_has_state(enable_switch, LV_STATE_CHECKED)) {
-        lv_obj_remove_state(enable_switch, LV_STATE_CHECKED);
-    } else {
-        lv_obj_add_state(enable_switch, LV_STATE_CHECKED);
-    }
+    auto* bindings = static_cast<Bindings*>(lv_event_get_user_data(event));
+    bindings->onWifiToggled(bindings->userData, is_on);
 }
 
 static void onConnectToHiddenClicked(lv_event_t* event) {
@@ -69,55 +50,72 @@ static void onConnectToHiddenClicked(lv_event_t* event) {
 
 // region Secondary updates
 
-void View::connect(lv_event_t* event) {
-    TT_LOG_D(TAG, "connect()");
-    auto* widget = lv_event_get_current_target_obj(event);
-    auto index = reinterpret_cast<size_t>(lv_obj_get_user_data(widget));
-    auto* self = static_cast<View*>(lv_event_get_user_data(event));
-    auto ap_records = self->state->getApRecords();
+const std::string& View::getClickedSsid(lv_event_t* event) const {
+    return listedSsids[reinterpret_cast<size_t>(lv_obj_get_user_data(lv_event_get_current_target_obj(event)))];
+}
 
-    if (index < ap_records.size()) {
-        TT_LOG_I(TAG, "Clicked %d/%d", index, ap_records.size() - 1);
-        auto& ssid = ap_records[index].ssid;
-        TT_LOG_I(TAG, "Clicked AP: %s", ssid.c_str());
-        std::string connection_target = service::wifi::getConnectionTarget();
-        if (connection_target == ssid) {
-            self->bindings->onDisconnect();
-        } else {
-            self->bindings->onConnectSsid(ssid);
-        }
+void View::connect(lv_event_t* event) {
+    LOG_D(TAG, "connect()");
+    auto* self = static_cast<View*>(lv_event_get_user_data(event));
+    const std::string& ssid = self->getClickedSsid(event);
+    LOG_I(TAG, "Clicked AP: %s", ssid.c_str());
+    std::string connection_target = self->state->getConnectionTarget();
+    if (connection_target == ssid) {
+        self->bindings->onDisconnect(self->bindings->userData);
     } else {
-        TT_LOG_W(TAG, "Clicked AP: record %d/%d does not exist", index, ap_records.size() - 1);
+        self->bindings->onConnectSsid(self->bindings->userData, ssid);
     }
 }
 
 void View::showDetails(lv_event_t* event) {
-    TT_LOG_D(TAG, "showDetails()");
-    auto* widget = lv_event_get_current_target_obj(event);
-    auto index = reinterpret_cast<size_t>(lv_obj_get_user_data(widget));
+    LOG_D(TAG, "showDetails()");
     auto* self = static_cast<View*>(lv_event_get_user_data(event));
-    auto ap_records = self->state->getApRecords();
-
-    if (index < ap_records.size()) {
-        auto& ssid = ap_records[index].ssid;
-        TT_LOG_I(TAG, "Clicked AP: %s", ssid.c_str());
-        self->bindings->onShowApSettings(ssid);
-    } else {
-        TT_LOG_W(TAG, "Clicked AP: record %d/%d does not exist", index, ap_records.size() - 1);
-    }
+    const std::string& ssid = self->getClickedSsid(event);
+    LOG_I(TAG, "Clicked AP: %s", ssid.c_str());
+    self->bindings->onShowApSettings(ssid);
 }
 
-void View::createSsidListItem(const service::wifi::ApRecord& record, bool isConnecting, size_t index) {
+void View::onRefreshPressed(lv_event_t* event) {
+    auto* self = static_cast<View*>(lv_event_get_user_data(event));
+    self->state->requestListRefresh();
+    if (!self->bindings->onRefresh()) {
+        self->state->setScanStartFailed();
+    }
+    self->updateScanning();
+    self->updateRefreshButton();
+}
+
+/** Creates a title with a card below it, and returns the list in the card */
+static lv_obj_t* createSection(lv_obj_t* parent, const char* title) {
+    auto* label = lv_label_create(parent);
+    lv_label_set_text(label, title);
+
+    auto* card = lvgl_card_create(parent);
+    lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_all(card, 0, LV_STATE_DEFAULT);
+
+    // The card provides the background
+    auto* list = lvgl_list_create(card);
+    lv_obj_set_size(list, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_opa(list, LV_OPA_TRANSP, LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(list, 0, LV_STATE_DEFAULT);
+    return list;
+}
+
+void View::createSsidListItem(lv_obj_t* list, const WifiApRecord& record, bool isConnecting) {
+    auto* index = reinterpret_cast<void*>(listedSsids.size());
+    listedSsids.emplace_back(record.ssid);
     if (isConnecting) {
-        auto* button = lv_list_add_button(networks_list, LV_SYMBOL_WIFI, record.ssid.c_str());
+        auto* button = lvgl_list_add_button(list, LV_SYMBOL_WIFI, record.ssid);
+        lv_obj_set_user_data(button, index);
         lv_obj_add_event_cb(button, showDetails, LV_EVENT_SHORT_CLICKED, this);
     } else {
-        const std::string auth_info = (record.auth_mode == WIFI_AUTH_OPEN) ? "(open) " : " ";
+        const std::string auth_info = (record.authentication_type == WIFI_AUTHENTICATION_TYPE_OPEN) ? (std::string(tr("(open)")) + " ") : std::string(" ");
         const auto percentage = mapRssiToPercentage(record.rssi);
-        const auto label = std::format("{} {}{}%", record.ssid, auth_info, percentage);
-        auto* button = lv_list_add_button(networks_list, nullptr, label.c_str());
-        lv_obj_set_user_data(button, reinterpret_cast<void*>(index));
-        if (service::wifi::settings::contains(record.ssid)) {
+        const auto label = tt::string::format("%s %s%u%%", record.ssid, auth_info.c_str(), static_cast<unsigned>(percentage));
+        auto* button = lvgl_list_add_button(list, nullptr, label.c_str());
+        lv_obj_set_user_data(button, index);
+        if (state->isSaved(record.ssid)) {
             lv_obj_add_event_cb(button, showDetails, LV_EVENT_SHORT_CLICKED, this);
         } else {
             lv_obj_add_event_cb(button, connect, LV_EVENT_SHORT_CLICKED, this);
@@ -130,77 +128,44 @@ void View::updateConnectToHidden() {
         return;
     }
 
-    using enum service::wifi::RadioState;
-    switch (state->getRadioState()) {
-        case On:
-        case ConnectionPending:
-        case ConnectionActive:
-            lv_obj_remove_flag(connect_to_hidden, LV_OBJ_FLAG_HIDDEN);
-            break;
-
-        case OnPending:
-        case OffPending:
-        case Off:
-            lv_obj_add_flag(connect_to_hidden, LV_OBJ_FLAG_HIDDEN);
-            break;
+    if (state->getRadioState() == WIFI_RADIO_STATE_ON) {
+        lv_obj_set_hidden(connect_to_hidden, false);
+    } else {
+        lv_obj_set_hidden(connect_to_hidden, true);
     }
 }
 
 void View::updateNetworkList() {
     lv_obj_clean(networks_list);
-
-    // Enable on boot
-
-    auto* enable_on_boot_wrapper = lv_obj_create(networks_list);
-    lv_obj_set_size(enable_on_boot_wrapper, LV_PCT(100), LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_all(enable_on_boot_wrapper, 0, LV_STATE_DEFAULT);
-    lv_obj_set_style_border_width(enable_on_boot_wrapper, 0, LV_STATE_DEFAULT);
-
-    auto* enable_label = lv_label_create(enable_on_boot_wrapper);
-    lv_label_set_text(enable_label, "Enable on boot");
-    lv_obj_align(enable_label, LV_ALIGN_LEFT_MID, 0, 0);
-
-    enable_on_boot_switch = lv_switch_create(enable_on_boot_wrapper);
-    lv_obj_align(enable_on_boot_switch, LV_ALIGN_RIGHT_MID, 0, 0);
-    lv_obj_add_event_cb(enable_on_boot_switch, onEnableOnBootSwitchChanged, LV_EVENT_VALUE_CHANGED, bindings);
-    lv_obj_add_event_cb(enable_on_boot_wrapper, onEnableOnBootParentClicked, LV_EVENT_SHORT_CLICKED, enable_on_boot_switch);
-
-    if (hal::getConfiguration()->uiScale == hal::UiScale::Smallest) {
-        lv_obj_set_style_pad_ver(enable_on_boot_wrapper, 2, LV_STATE_DEFAULT);
-    } else {
-        lv_obj_set_style_pad_ver(enable_on_boot_wrapper, 8, LV_STATE_DEFAULT);
-    }
-
-    updateEnableOnBootToggle();
+    listedSsids.clear();
 
     switch (state->getRadioState()) {
-        using enum service::wifi::RadioState;
-        case OnPending:
-        case On:
-        case ConnectionPending:
-        case ConnectionActive: {
+        case WIFI_RADIO_STATE_ON_PENDING:
+        case WIFI_RADIO_STATE_ON: {
 
-            std::string connection_target = service::wifi::getConnectionTarget();
+            std::string connection_target = state->getConnectionTarget();
+            auto station_state = state->getStationState();
 
             // Make safe copy
             auto ap_records = state->getApRecords();
 
             bool is_connected = !connection_target.empty() &&
-                state->getRadioState() == ConnectionActive;
+                station_state == WIFI_STATION_STATE_CONNECTED;
             bool added_connected = false;
             if (is_connected && !ap_records.empty()) {
                 for (int i = 0; i < ap_records.size(); ++i) {
                     auto& record = ap_records[i];
                     if (record.ssid == connection_target) {
-                        lv_list_add_text(networks_list, "Connected");
-                        createSsidListItem(record, false, i);
+                        auto* connected_section = createSection(networks_list, tr("Connected"));
+                        createSsidListItem(connected_section, record, false);
+                        lvgl_list_hide_last_divider(connected_section);
                         added_connected = true;
                         break;
                     }
                 }
             }
 
-            lv_list_add_text(networks_list, "Other networks");
+            auto* networks_section = createSection(networks_list, tr("Networks"));
             std::set<std::string> used_ssids;
             if (!ap_records.empty()) {
                 for (int i = 0; i < ap_records.size(); ++i) {
@@ -208,30 +173,31 @@ void View::updateNetworkList() {
                     if (!used_ssids.contains(record.ssid)) {
                         bool connection_target_match = (record.ssid == connection_target);
                         bool is_connecting = connection_target_match
-                            && state->getRadioState() == ConnectionPending &&
+                            && station_state == WIFI_STATION_STATE_CONNECTION_PENDING &&
                             !connection_target.empty();
                         bool skip = connection_target_match && added_connected;
                         if (!skip) {
-                            createSsidListItem(record, is_connecting, i);
+                            createSsidListItem(networks_section, record, is_connecting);
                         }
                         used_ssids.insert(record.ssid);
                     }
                 }
-                lv_obj_clear_flag(networks_list, LV_OBJ_FLAG_HIDDEN);
-            } else if (!state->hasScannedAfterRadioOn() || state->isScanning()) {
+                lv_obj_set_hidden(networks_list, false);
+            } else if (isWaitingForFirstRecords()) {
                 // hasScannedAfterRadioOn() prevents briefly showing "No networks found" when turning radio on.
-                lv_obj_add_flag(networks_list, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_hidden(networks_list, true);
             } else {
-                lv_obj_clear_flag(networks_list, LV_OBJ_FLAG_HIDDEN);
-                lv_obj_t* label = lv_label_create(networks_list);
-                lv_label_set_text(label, "No networks found.");
+                lv_obj_set_hidden(networks_list, false);
+                lvgl_list_add_text(networks_section, tr("No networks found."));
             }
+
+            lvgl_list_hide_last_divider(networks_section);
 
             connect_to_hidden = lv_button_create(networks_list);
             lv_obj_set_width(connect_to_hidden, LV_PCT(100));
             lv_obj_set_style_margin_ver(connect_to_hidden, 4, LV_STATE_DEFAULT);
             auto* connect_to_hidden_label = lv_label_create(connect_to_hidden);
-            lv_label_set_text(connect_to_hidden_label, "Connect to hidden SSID");
+            lv_label_set_text(connect_to_hidden_label, tr("Connect to hidden SSID"));
             lv_obj_add_event_cb(connect_to_hidden, onConnectToHiddenClicked, LV_EVENT_SHORT_CLICKED, bindings);
             break;
         }
@@ -244,44 +210,44 @@ void View::updateNetworkList() {
 
 }
 
+bool View::isWaitingForFirstRecords() const {
+    auto radio_state = state->getRadioState();
+    return (radio_state == WIFI_RADIO_STATE_ON || radio_state == WIFI_RADIO_STATE_ON_PENDING) &&
+        state->getApRecords().empty() &&
+        !state->hasScanStartFailed() &&
+        (!state->hasScannedAfterRadioOn() || state->isScanning());
+}
+
 void View::updateScanning() {
-    if (state->getRadioState() == service::wifi::RadioState::On && state->isScanning()) {
-        lv_obj_remove_flag(scanning_spinner, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        lv_obj_add_flag(scanning_spinner, LV_OBJ_FLAG_HIDDEN);
-    }
+    bool waiting = isWaitingForFirstRecords();
+    lv_obj_set_hidden(loading_label, !waiting);
+    bool scanning = state->getRadioState() == WIFI_RADIO_STATE_ON && state->getStationState() == WIFI_STATION_STATE_DISCONNECTED && state->isScanning();
+    bool refreshing = state->getRadioState() == WIFI_RADIO_STATE_ON && state->isListRefreshRequested();
+    lv_obj_set_hidden(scanning_spinner, !waiting && !scanning && !refreshing);
+}
+
+void View::updateRefreshButton() {
+    lv_obj_set_hidden(refresh_button, state->getRadioState() != WIFI_RADIO_STATE_ON || !lv_obj_is_hidden(scanning_spinner));
 }
 
 void View::updateWifiToggle() {
     lv_obj_clear_state(enable_switch, LV_STATE_ANY);
     switch (state->getRadioState()) {
-        using enum service::wifi::RadioState;
-        case On:
-        case ConnectionPending:
-        case ConnectionActive:
+        case WIFI_RADIO_STATE_ON:
             lv_obj_add_state(enable_switch, LV_STATE_CHECKED);
             break;
-        case OnPending:
-            lv_obj_add_state(enable_switch, LV_STATE_CHECKED | LV_STATE_DISABLED);
+        case WIFI_RADIO_STATE_ON_PENDING:
+            lv_obj_add_state(enable_switch, LV_STATE_CHECKED);
+            lv_obj_add_state(enable_switch, LV_STATE_DISABLED);
             break;
-        case Off:
-            lv_obj_remove_state(enable_switch, LV_STATE_CHECKED | LV_STATE_DISABLED);
+        case WIFI_RADIO_STATE_OFF:
+            lv_obj_remove_state(enable_switch, LV_STATE_CHECKED);
+            lv_obj_remove_state(enable_switch, LV_STATE_DISABLED);
             break;
-        case OffPending:
+        case WIFI_RADIO_STATE_OFF_PENDING:
             lv_obj_remove_state(enable_switch, LV_STATE_CHECKED);
             lv_obj_add_state(enable_switch, LV_STATE_DISABLED);
             break;
-    }
-}
-
-void View::updateEnableOnBootToggle() {
-    if (enable_on_boot_switch != nullptr) {
-        lv_obj_clear_state(enable_on_boot_switch, LV_STATE_ANY);
-        if (service::wifi::settings::shouldEnableOnBoot()) {
-            lv_obj_add_state(enable_on_boot_switch, LV_STATE_CHECKED);
-        } else {
-            lv_obj_remove_state(enable_on_boot_switch, LV_STATE_CHECKED);
-        }
     }
 }
 
@@ -289,35 +255,48 @@ void View::updateEnableOnBootToggle() {
 
 // region Main
 
-void View::init(const AppContext& app, lv_obj_t* parent) {
+void View::init(uint32_t newAppInstanceId, lv_obj_t* parent) {
+    appInstanceId = newAppInstanceId;
 
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(parent, 0, LV_STATE_DEFAULT);
 
-    root = parent;
-
-    paths = app.getPaths();
+    // Only created with the network list
+    connect_to_hidden = nullptr;
 
     // Toolbar
 
-    lv_obj_t* toolbar = lvgl::toolbar_create(parent, app);
+    lv_obj_t* toolbar = window_manager_toolbar_create(parent, appInstanceId, tr("Wi-Fi"));
 
-    scanning_spinner = lvgl::toolbar_add_spinner_action(toolbar);
+    scanning_spinner = lvgl_toolbar_add_spinner_action(toolbar);
 
-    enable_switch = lvgl::toolbar_add_switch_action(toolbar);
+    refresh_button = lvgl_toolbar_add_image_button_action(toolbar, LV_SYMBOL_REFRESH, onRefreshPressed, this);
+
+    enable_switch = lvgl_toolbar_add_switch_action(toolbar);
     lv_obj_add_event_cb(enable_switch, onEnableSwitchChanged, LV_EVENT_VALUE_CHANGED, bindings);
 
      // Networks
 
-    networks_list = lv_list_create(parent);
+    networks_list = lv_obj_create(parent);
     lv_obj_set_flex_grow(networks_list, 1);
     lv_obj_set_width(networks_list, LV_PCT(100));
+    lv_obj_set_flex_flow(networks_list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_border_width(networks_list, 0, LV_STATE_DEFAULT);
+
+    loading_label = lv_label_create(parent);
+    lv_label_set_text(loading_label, tr("Loading..."));
+    lv_obj_set_floating(loading_label, true);
+    lv_obj_align(loading_label, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_set_hidden(loading_label, true);
 }
 
-void View::update() {
+void View::update(bool rebuildList) {
     updateWifiToggle();
     updateScanning();
-    updateNetworkList();
+    updateRefreshButton();
+    if (rebuildList) {
+        updateNetworkList();
+    }
     updateConnectToHidden();
 }
 
